@@ -141,6 +141,10 @@ def main():
         want = [{"href": f"http://10.255.0.1:{NMOS}/x-nmos/connection/v1.1/", "type": "urn:x-nmos:control:sr-ctrl/v1.1"}]
         if controls != [want]:
             raise SystemExit(f"device controls {controls}, expected {want}")
+        # A silent client and a WebSocket client that never reads must not stall /livez and /metrics.
+        slow = os.path.join(os.path.dirname(os.path.abspath(__file__)), "slow_client.py")
+        if subprocess.run([sys.executable, slow, str(WEB), "10", "/api/v1/events"]).returncode != 0:
+            raise SystemExit("slow or silent client stalled the web server")
         proc.send_signal(signal.SIGTERM)
         code = proc.wait(timeout=15)
         if code != 143:
