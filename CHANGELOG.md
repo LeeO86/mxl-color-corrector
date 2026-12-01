@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.2.4
 
 - **A WebSocket client that reads slowly no longer holds up the others.** The status broadcast (every 200 ms) sent to all clients while holding the client list's lock, so a slow client (1 s send timeout) also delayed new and closing WebSocket connections. Now the broadcast sends from a copy of the list, each client has its own send lock (broadcast, pong and greeting no longer interleave on one socket), and a socket is never written after its connection closed. A client that does not keep up is still dropped. Normal HTTP replies get a 2 s send timeout. New lifecycle step with `tests/integration/slow_client.py`.
+- The Compose and Kubernetes examples use the `1.2.4` image. No setting changes.
 
 ## 1.2.3
 
