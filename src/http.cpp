@@ -122,8 +122,17 @@ struct HttpServer::Impl
     int boundPort = 0;
     std::atomic<bool> stop{false};
     std::thread acceptThread;
-    std::mutex clientsMu;
-    std::vector<int> clients;
+    // One WebSocket client. sendMu serialises writes to its socket (broadcast, pong, greeting) and
+    // guards `closed`: the client's own thread sets it before closing the socket, so a broadcast
+    // never writes to a socket number that was closed and reused by a new connection.
+    struct WsClient
+    {
+        int fd = -1;
+        std::mutex sendMu;
+        bool closed = false;
+    };
+    std::mutex clientsMu; // guards only the list, never held while sending
+    std::vector<std::shared_ptr<WsClient>> clients;
     struct Job
     {
         std::thread thread;
@@ -160,14 +169,15 @@ struct HttpServer::Impl
             listenFd = -1;
         }
         if (acceptThread.joinable()) acceptThread.join();
-        std::vector<int> fds;
+        std::vector<std::shared_ptr<WsClient>> list;
         {
             std::lock_guard lock(clientsMu);
-            fds.swap(clients);
+            list.swap(clients);
         }
-        for (int fd : fds)
+        for (auto const& client : list)
         {
-            ::shutdown(fd, SHUT_RDWR); // its thread closes it
+            std::lock_guard lock(client->sendMu);
+            if (!client->closed) ::shutdown(client->fd, SHUT_RDWR); // its thread closes it
         }
         std::vector<Job> local;
         {
@@ -180,34 +190,56 @@ struct HttpServer::Impl
         }
     }
 
-    void addClient(int fd)
+    void addClient(std::shared_ptr<WsClient> const& client)
     {
         std::lock_guard lock(clientsMu);
-        clients.push_back(fd);
+        clients.push_back(client);
     }
 
-    void dropClient(int fd)
+    void dropClient(std::shared_ptr<WsClient> const& client)
     {
         std::lock_guard lock(clientsMu);
-        clients.erase(std::remove(clients.begin(), clients.end(), fd), clients.end());
+        clients.erase(std::remove(clients.begin(), clients.end(), client), clients.end());
+    }
+
+    // Writes to one client under its own lock; false when it is closed or did not take the data.
+    static bool sendTo(WsClient& client, std::string const& frame)
+    {
+        std::lock_guard lock(client.sendMu);
+        return !client.closed && writeAll(client.fd, frame);
     }
 
     void broadcast(std::string const& text)
     {
         auto frame = wsFrame(text);
-        std::lock_guard lock(clientsMu);
-        for (auto it = clients.begin(); it != clients.end();)
+        // Send from a copy of the list: before, the list lock was held while sending, so a client that
+        // read slowly (1 s send timeout each) also held up new and closing connections.
+        std::vector<std::shared_ptr<WsClient>> list;
         {
-            if (writeAll(*it, frame))
-            {
-                ++it;
-                continue;
-            }
-            // Only the client's own thread closes its socket: closed here, the number could go to a new
-            // connection while that thread still reads it. The shutdown ends its read.
-            ::shutdown(*it, SHUT_RDWR);
-            it = clients.erase(it);
+            std::lock_guard lock(clientsMu);
+            list = clients;
         }
+        for (auto const& client : list)
+        {
+            if (sendTo(*client, frame)) continue;
+            // Only the client's own thread closes its socket; the shutdown ends its read.
+            {
+                std::lock_guard lock(client->sendMu);
+                if (!client->closed) ::shutdown(client->fd, SHUT_RDWR);
+            }
+            dropClient(client);
+        }
+    }
+
+    // The client's own thread, when it ends: no more writes, then close.
+    void closeClient(std::shared_ptr<WsClient> const& client)
+    {
+        dropClient(client);
+        {
+            std::lock_guard lock(client->sendMu);
+            client->closed = true;
+        }
+        ::close(client->fd);
     }
 
     // 1 when bytes were appended, 0 on a timeout, -1 when the peer closed or the socket failed.
@@ -332,12 +364,14 @@ struct HttpServer::Impl
             ::close(fd);
             return;
         }
+        auto client = std::make_shared<WsClient>();
+        client->fd = fd;
         if (hello)
         {
             auto greeting = hello();
-            if (!greeting.empty()) writeAll(fd, wsFrame(greeting));
+            if (!greeting.empty()) sendTo(*client, wsFrame(greeting));
         }
-        addClient(fd);
+        addClient(client);
         std::string buffer;
         while (!stop.load())
         {
@@ -376,13 +410,12 @@ struct HttpServer::Impl
                 buffer.erase(0, header + maskLen + static_cast<std::size_t>(len));
                 if (opcode == 0x8)
                 {
-                    dropClient(fd);
-                    ::close(fd);
+                    closeClient(client);
                     return;
                 }
                 if (opcode == 0x9)
                 {
-                    writeAll(fd, wsFrame(payload, 0xA));
+                    sendTo(*client, wsFrame(payload, 0xA));
                 }
                 else if (opcode == 0x1 && onMessage)
                 {
@@ -390,12 +423,14 @@ struct HttpServer::Impl
                 }
             }
         }
-        dropClient(fd);
-        ::close(fd);
+        closeClient(client);
     }
 
     void connection(int fd)
     {
+        // A reply the client does not take within 2 s is dropped (WebSockets set 1 s below).
+        timeval const sendTimeout{2, 0};
+        ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &sendTimeout, sizeof(sendTimeout));
         HttpRequest req;
         if (!readHttp(fd, req))
         {

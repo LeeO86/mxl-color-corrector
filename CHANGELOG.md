@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **A WebSocket client that reads slowly no longer holds up the others.** The status broadcast (every 200 ms) sent to all clients while holding the client list's lock, so a slow client (1 s send timeout) also delayed new and closing WebSocket connections. Now the broadcast sends from a copy of the list, each client has its own send lock (broadcast, pong and greeting no longer interleave on one socket), and a socket is never written after its connection closed. A client that does not keep up is still dropped. Normal HTTP replies get a 2 s send timeout. New lifecycle step with `tests/integration/slow_client.py`.
+
 ## 1.2.3
 
 - **An interlaced input no longer crashes the corrector.** MXL stores an interlaced flow (`interlace_mode` `interlaced_tff` or `interlaced_bff`) as fields: each grain is one field, half the frame's lines, at twice the declared `grain_rate` (MXL `218ddaa` `FlowParser.cpp`: the rate numerator doubled, the payload `line length × height / 2`, `height / 2` slices). 1.2.2 read and wrote 1080 lines per grain of a 1080i50 input (the house format), and its own output grains were fields as well, so it read and wrote past the end of both grains. Behind mxl-test-player 1.2.1 at `1080i25` it died with SIGSEGV on the first grain (`processV210Scalar` ← `processRows<Avx2>` ← `runChannel`'s `finishGrain`, exit 139), every time. Now a channel reads a field and writes a field:
