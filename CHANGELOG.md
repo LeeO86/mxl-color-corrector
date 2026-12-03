@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.5
+
+- **Neutral controls with clipping on no longer take the slow path.** With neutral controls (the default) and `clip` `legal` or `extended`, or with `rgb_clip` on, each line ran on the scalar code. That code first checks every sample of the line. When all are in range it copies the line; when even one sample is out of range (super-white, sub-black) it corrects the whole line sample by sample. So the cost depended on the picture: one 1080p frame took 6.6 ms when it was legal and 21.7 ms when each line had one out-of-range sample (one thread, AVX2 level). On test-all a 1080p50 channel at default settings took 17–20 ms per frame. Now these lines run the SIMD code like any other setting: 1.7 ms in both cases. The output is the same bytes, clip statistics included (the levels are bit-exact with the scalar code; new unit test for neutral controls in every clip mode, with and without `rgb_clip`). Bypass, and neutral controls with `clip` `off`, are still a plain copy of the line (0.6 ms).
+- **`mxl_color_corrector_settings_changes_total` counts again.** It stayed 0 since 1.0: nothing called it. It now counts every control change of a channel: patch, bypass, A/B, reset, preset load and config import (a change for all channels counts on each channel).
+- Threads have names, so `top -H` and `perf` show them: `cc-ch1`, `cc-ch2`, … (one per channel), `cc-http-accept`, `cc-http` (one per connection) and `cc-nmos` (registration).
+- The Compose and Kubernetes examples use the `1.2.5` image. No setting changes.
+
 ## 1.2.4
 
 - **A WebSocket client that reads slowly no longer holds up the others.** The status broadcast (every 200 ms) sent to all clients while holding the client list's lock, so a slow client (1 s send timeout) also delayed new and closing WebSocket connections. Now the broadcast sends from a copy of the list, each client has its own send lock (broadcast, pong and greeting no longer interleave on one socket), and a socket is never written after its connection closed. A client that does not keep up is still dropped. Normal HTTP replies get a 2 s send timeout. New lifecycle step with `tests/integration/slow_client.py`.

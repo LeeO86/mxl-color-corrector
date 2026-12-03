@@ -1,5 +1,19 @@
 # Performance
 
+## 1.2.5: neutral controls
+
+The tables below use a non-neutral matrix. Up to 1.2.4, neutral controls (the default) skipped the SIMD code: each line went to the scalar code, which checks every sample and then either copies the line (all in range) or corrects it sample by sample (one sample out of range is enough). 1.2.5 copies only for bypass and for neutral controls with `clip` `off`; everything else runs the SIMD code.
+
+One thread, `avx2`, 1080p, statistics on, 8 frames rotating, neutral controls, ms per frame (lab host, Xeon Gold 6136):
+
+| `clip` | Picture | 1.2.4 | 1.2.5 |
+| --- | --- | --- | --- |
+| `legal` | all samples legal | 6.59 | 1.73 |
+| `legal` | one super-white sample per line | 21.7 | 1.71 |
+| `off` | either | 0.63 | 0.63 (copy) |
+
+In production (test-all, 1080p50 at default settings) 1.2.4 took 17–20 ms per frame most of the time and about 10 ms in some windows, which fits this picture dependence; `perf` put 81 % in `processV210Scalar` and `unpackV210Group`.
+
 ## 1.2.0: AVX-512 levels (`CC_SIMD`) and cheaper clip statistics
 
 Measured 2026-10-13 on the lab's 2× Xeon Gold 6136 (Skylake-SP, 2 FMA units, TSC 3.0 GHz), GCC 13.3 `-O3`, no `-march`. Lab scripts and raw numbers: `~/mxl-lab/simd/g3/` (`G3-COMMANDS.txt`, `results-20261013.txt`). Clock = 3.0 GHz × cycles / ref-cycles; licence = share of cycles in `core_power.lvl{0,1,2}_turbo_license`.

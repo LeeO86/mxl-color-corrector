@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <netdb.h>
 #include <poll.h>
+#include <pthread.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -185,7 +186,10 @@ void NmosNode::start()
     stop_ = false;
     if (!config_.nmosRegistryAddress.empty())
     {
-        registry_ = std::thread([this] { registryLoop(); });
+        registry_ = std::thread([this] {
+            pthread_setname_np(pthread_self(), "cc-nmos");
+            registryLoop();
+        });
     }
 }
 
