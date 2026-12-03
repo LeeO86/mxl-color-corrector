@@ -5,6 +5,7 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <pthread.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -465,6 +466,7 @@ struct HttpServer::Impl
             Job job;
             job.done = done;
             job.thread = std::thread([this, fd, done] {
+                pthread_setname_np(pthread_self(), "cc-http");
                 connection(fd);
                 done->store(true);
             });
@@ -523,7 +525,10 @@ bool HttpServer::start(int port, std::string& error)
     impl_->listenFd = fd;
     impl_->boundPort = ntohs(bound.sin_port);
     impl_->stop.store(false);
-    impl_->acceptThread = std::thread([this] { impl_->acceptLoop(); });
+    impl_->acceptThread = std::thread([this] {
+        pthread_setname_np(pthread_self(), "cc-http-accept");
+        impl_->acceptLoop();
+    });
     return true;
 }
 

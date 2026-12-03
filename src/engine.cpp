@@ -24,6 +24,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <pthread.h>
 #include <sys/stat.h>
 #include <sstream>
 #include <thread>
@@ -213,6 +214,7 @@ struct Engine::Impl
     void runChannel(int channel)
     {
         std::string const ch = std::to_string(channel);
+        pthread_setname_np(pthread_self(), ("cc-ch" + ch).c_str());
         std::string routeKey;
         SourceReader source;
         mxlFlowReader reader = nullptr;

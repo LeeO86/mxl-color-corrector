@@ -351,7 +351,9 @@ template <class V, class N, bool kStats>
 CC_KERNEL void processLine(std::uint8_t const* src, std::uint8_t* dst, int width, int stride, FixedMatrix const& matrix, Coeffs<V> const& k,
     Coeffs<N> const& kn, bool wide, ProcessStats* stats)
 {
-    if (matrix.bypass || matrix.identity)
+    // Bypass, and neutral controls with clipping off, are a plain copy (processLineScalar). Neutral
+    // controls with clipping on still run the kernel: the scalar code would unpack every sample.
+    if (matrix.bypass || (matrix.identity && !matrix.rgbClip && matrix.yMin == 0 && matrix.cMin == 0))
     {
         processV210Scalar(src, dst, width, 1, stride, stride, 0, 1, matrix, stats);
         return;

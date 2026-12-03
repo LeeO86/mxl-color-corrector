@@ -81,7 +81,11 @@ int main()
     cc::HttpServer web([&](cc::HttpRequest const& req, cc::HttpResponse& res) { cc::dispatchHttp(services, req, res); });
     web.setWebSocket(
         "/api/v1/events", [&](std::string const& message) { cc::handleEvent(services, message); }, [&] { return cc::eventsHello(services); });
-    store.setListener([&](int) { web.broadcast(cc::eventsHello(services)); });
+    // Called on every control change (patch, bypass, A/B, reset, preset, import); 0 means all channels.
+    store.setListener([&](int channel) {
+        runtime.addSettingsChange(channel);
+        web.broadcast(cc::eventsHello(services));
+    });
     std::string error;
     if (!web.start(config.webPort, error))
     {

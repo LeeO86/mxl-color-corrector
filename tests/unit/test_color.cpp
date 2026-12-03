@@ -281,6 +281,30 @@ TEST_CASE("neutral settings are bit-exact on random legal v210")
     }
 }
 
+// Neutral controls with clipping on run the SIMD kernel (1.2.5); it must give the scalar result.
+TEST_CASE("neutral settings: every SIMD level matches the scalar reference in every clip mode")
+{
+    std::uint32_t seed = 300;
+    for (ClipMode clip : {ClipMode::Legal, ClipMode::Extended, ClipMode::Off})
+    {
+        for (bool rgbClip : {false, true})
+        {
+            Controls controls;
+            controls.clip = clip;
+            controls.rgbClip = rgbClip;
+            auto const matrix = buildMatrix(controls);
+            REQUIRE(matrix.identity);
+            for (int width : {6, 54, 96, 1280, 1920})
+            {
+                checkSimdMatchesScalar(matrix, width, 4, ++seed);
+                std::vector<std::uint8_t> legal;
+                fillLegal(legal, width, 4, ++seed);
+                checkFrame(matrix, legal, width, 4);
+            }
+        }
+    }
+}
+
 TEST_CASE("each control stays within 1 LSB of the floating-point reference")
 {
     Controls base;
