@@ -44,7 +44,7 @@ spec:
             - name: NMOS_LABEL
               value: production-cc
             - name: NMOS_TAGS
-              value: '{"urn:x-srf:production":["production"],"urn:x-srf:function":["cc"]}'
+              value: '{"urn:x-example:production":["production"],"urn:x-example:function":["cc"]}'
             - name: NMOS_HOST_ADDRESS
               valueFrom:
                 fieldRef:

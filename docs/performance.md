@@ -12,11 +12,11 @@ One thread, `avx2`, 1080p, statistics on, 8 frames rotating, neutral controls, m
 | `legal` | one super-white sample per line | 21.7 | 1.71 |
 | `off` | either | 0.63 | 0.63 (copy) |
 
-In production (test-all, 1080p50 at default settings) 1.2.4 took 17–20 ms per frame most of the time and about 10 ms in some windows, which fits this picture dependence; `perf` put 81 % in `processV210Scalar` and `unpackV210Group`.
+In production (1080p50 at default settings) 1.2.4 took 17–20 ms per frame most of the time and about 10 ms in some windows, which fits this picture dependence; `perf` put 81 % in `processV210Scalar` and `unpackV210Group`.
 
 ## 1.2.0: AVX-512 levels (`CC_SIMD`) and cheaper clip statistics
 
-Measured 2026-10-13 on the lab's 2× Xeon Gold 6136 (Skylake-SP, 2 FMA units, TSC 3.0 GHz), GCC 13.3 `-O3`, no `-march`. Lab scripts and raw numbers: `~/mxl-lab/simd/g3/` (`G3-COMMANDS.txt`, `results-20261013.txt`). Clock = 3.0 GHz × cycles / ref-cycles; licence = share of cycles in `core_power.lvl{0,1,2}_turbo_license`.
+Measured 2026-10-13 on the lab's 2× Xeon Gold 6136 (Skylake-SP, 2 FMA units, TSC 3.0 GHz), GCC 13.3 `-O3`, no `-march`. Clock = 3.0 GHz × cycles / ref-cycles; licence = share of cycles in `core_power.lvl{0,1,2}_turbo_license`.
 
 ### Clip statistics
 
@@ -85,7 +85,7 @@ The licence belongs to the physical core, so the other hyperthread runs at the l
 
 ### Decision (`auto`)
 
-Rule of platform plan G: AVX-512 becomes `auto` only when it saves at least 15 % of the function's CPU and a workload on the same core loses less than 3 %.
+Rule: AVX-512 becomes `auto` only when it saves at least 15 % of the function's CPU and a workload on the same core loses less than 3 %.
 
 | CPU family | `auto` | Why |
 | --- | --- | --- |
