@@ -274,8 +274,8 @@ ChannelSlots ControlStore::slots(int channel) const
 
 FixedMatrix ControlStore::matrix(int channel) const
 {
-    std::lock_guard lock(mu_);
-    if (!validChannel(channel)) return {};
+    if (channel < 1 || channel > config_.channels) return {};
+    std::lock_guard lock(matrixMu_);
     return matrices_[static_cast<std::size_t>(channel - 1)];
 }
 
@@ -286,11 +286,17 @@ char ControlStore::activeSlot(int channel) const
     return channels_[static_cast<std::size_t>(channel - 1)].active;
 }
 
+void ControlStore::setMatrixLocked(std::size_t i)
+{
+    auto const matrix = buildMatrix(channels_[i].live(), generation_);
+    std::lock_guard lock(matrixMu_);
+    matrices_[i] = matrix;
+}
+
 void ControlStore::publishLocked(int channel)
 {
-    auto& slot = channels_[static_cast<std::size_t>(channel - 1)];
     ++generation_;
-    matrices_[static_cast<std::size_t>(channel - 1)] = buildMatrix(slot.live(), generation_);
+    setMatrixLocked(static_cast<std::size_t>(channel - 1));
     persistLocked();
     if (listener_) listener_(channel);
 }
@@ -420,7 +426,7 @@ bool ControlStore::recallPreset(int channel, std::string const& name, std::strin
             {
                 channels_[i].live() = preset.channels[i];
                 ++generation_;
-                matrices_[i] = buildMatrix(channels_[i].live(), generation_);
+                setMatrixLocked(i);
             }
         }
         else
@@ -561,7 +567,7 @@ bool ControlStore::importBundle(Json const& doc, std::string& error)
         channels_[i].b = b;
         channels_[i].active = (item.find("active") && item.find("active")->text() == "b") ? 'b' : 'a';
         ++generation_;
-        matrices_[i] = buildMatrix(channels_[i].live(), generation_);
+        setMatrixLocked(i);
     }
     if (auto const* presets = doc.find("presets"); presets && presets->isArray())
     {
