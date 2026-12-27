@@ -273,6 +273,10 @@ struct Engine::Impl
         std::uint64_t lastWrite = 0;
         double writeSeenAt = 0;
         bool stallHold = false;
+        // A source that is written, but only with invalid grains: since when, and whether the output
+        // has turned black for it (CC_HOLD_MAX_S, as for a hold).
+        double validAt = 0;
+        bool invalidBlack = false;
 
         auto closeReader = [&] {
             source.release();
@@ -294,6 +298,7 @@ struct Engine::Impl
             stallHold = false;
             holdBlack = false;
             phaseWait = false;
+            invalidBlack = false;
             held.clear();
         };
         auto releaseAll = [&] {
@@ -377,6 +382,22 @@ struct Engine::Impl
             auto const range = hold::heldRange(mxlGetCurrentIndex(&rate), outPhase, lastOut, fillCap());
             writeHeld(range.first, range.last);
         };
+        // The picture for output grain `index` of an invalid source grain: the last valid output picture
+        // (a missing grain's payload is whatever the source's ring held a turn ago), black before the
+        // first one and once the source has sent only invalid grains for CC_HOLD_MAX_S.
+        auto writeInvalid = [&](std::uint8_t* payload, std::size_t size) {
+            if (held.empty()) captureHeld();
+            bool const none = held.empty();
+            if (none) held.set(index, hold::blackV210(current.width, geo.lines, size).data(), size, MXL_GRAIN_FLAG_INVALID, false);
+            if (!invalidBlack && (none || hold::expired(monoNow(), validAt, config.holdMaxS)))
+            {
+                held.black(current.width, geo.lines, MXL_GRAIN_FLAG_INVALID);
+                invalidBlack = true;
+                logWarn("mxl_source_invalid channel=" + ch + " source=" + routeKey + ", no valid grain, output black grains flagged invalid (no_signal)");
+            }
+            auto const& grain = held.at(index);
+            std::memcpy(payload, grain.data.data(), std::min(grain.data.size(), size));
+        };
         // Before output grain `next`: fill a gap after the last output grain with that grain's picture
         // (the output fell behind, a source grain was skipped, or the output resumes past the held
         // grains), so no output grain is left invalid.
@@ -453,8 +474,8 @@ struct Engine::Impl
             {
                 lostAt = now;
                 heldGrains = 0;
-                holdBlack = false;
-                captureHeld();
+                holdBlack = invalidBlack;
+                if (held.empty()) captureHeld();
                 holding = !held.empty();
             }
             resumePending = true;
@@ -566,6 +587,7 @@ struct Engine::Impl
                 probeDue = 0;
                 lastWrite = 0;
                 writeSeenAt = now;
+                validAt = now;
                 current = format;
                 geo = grainGeometry(format);
                 unsupported = false;
@@ -664,12 +686,12 @@ struct Engine::Impl
                     }
                     produced = 0;
                     grainCpu = 0;
-                    captureHeld();
+                    if (held.empty()) captureHeld();
                     holding = !held.empty();
                     if (holding)
                     {
                         stallHold = true;
-                        holdBlack = false;
+                        holdBlack = invalidBlack;
                         lostAt = now;
                         heldGrains = 0;
                         resumePending = true;
@@ -714,7 +736,7 @@ struct Engine::Impl
                 logInfo("channel " + ch + " mode " + (decision.slice ? "slice" : std::string("whole-grain:") + fallbackName(decision.reason)));
                 logged = decision.reason;
             }
-            int const state = holding ? holdState() : unsupported ? 5 : decision.slice ? 1 : 2;
+            int const state = holding ? holdState() : unsupported ? 5 : invalidBlack ? 4 : decision.slice ? 1 : 2;
             runtime.setState(channel, state, decision.slice ? 1 : 0, static_cast<int>(decision.reason));
             if (stallHold)
             {
@@ -832,8 +854,7 @@ struct Engine::Impl
                 bool invalid = (grain.flags & MXL_GRAIN_FLAG_INVALID) != 0;
                 if (invalid)
                 {
-                    auto n = std::min<std::uint32_t>(grain.grainSize, outInfo.grainSize);
-                    if (input && n > 0) std::memcpy(outPayload, input, n);
+                    writeInvalid(outPayload, outInfo.grainSize);
                 }
                 else if (input && outPayload)
                 {
@@ -859,13 +880,24 @@ struct Engine::Impl
                 {
                     lastOut = index;
                     unsupported = false;
-                    if (!holding && !held.empty()) held.clear();
+                    if (invalid)
+                    {
+                        // MXL marks a grain the writer skipped invalid with no valid slices.
+                        runtime.addInvalid(channel, grain.validSlices == 0);
+                    }
+                    else
+                    {
+                        // The last valid picture stays held over invalid grains.
+                        validAt = t1;
+                        invalidBlack = false;
+                        if (!held.empty()) held.clear();
+                    }
                     writeFailures = 0;
                     mxlRational rate{geo.rateNum, geo.rateDen};
                     outPhase = hold::phaseOf(index, mxlGetCurrentIndex(&rate));
                     runtime.addGrain(channel, matrix.bypass, stats.clipped, stats.samples == 0 ? 1 : stats.samples, sliceSeconds, grainCpu, t1);
                     grainCpu = 0;
-                    if (t1 >= previewDue && input && outPayload)
+                    if (t1 >= previewDue && !invalid && input && outPayload)
                     {
                         // A field is shown at the frame's aspect (its lines doubled).
                         runtime.setPreview(channel, encodePreviewJpeg(input, current.width, geo.lines, lineBytes, 320, current.height),
@@ -896,6 +928,7 @@ struct Engine::Impl
                 }
                 produced = 0;
                 grainCpu = 0;
+                runtime.addInvalid(channel, true);
                 ++index;
             };
 

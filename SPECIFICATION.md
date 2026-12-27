@@ -174,7 +174,7 @@ Both views set the same parameters, the three trims, and always show the same st
   grain then adds up to one grain of latency.
 - Grain metadata (timestamps, flags such as invalid/gap) is carried over unchanged;
   an invalid/gap input grain produces the same flag on the output, not a corrected
-  black frame.
+  black frame. Its picture is the last valid output picture (§5.3, "Invalid and missing grains").
 
 ### 5.2 Maths
 
@@ -229,7 +229,16 @@ reader still holds the old file; its head stands, and a read past it returns
   the newest grains, so it never blocks the channel long. The older grains of a longer gap stay
   invalid; readers that follow the head never reach them. This covers the channel falling behind
   (the late check jumps to the head), a source grain that is skipped, the start of a hold, and
-  the resume after it. A source grain flagged invalid is passed through as it is (§5.1).
+  the resume after it.
+- **Invalid and missing grains.** A source that loses data writes grains flagged
+  `MXL_GRAIN_FLAG_INVALID`, or skips them; MXL then marks the skipped ones invalid with 0 valid
+  slices and leaves the old picture of that ring entry in place. For each of them the output
+  grain keeps the flag, has all its slices, and carries the last valid output picture, never the
+  source's payload. The hold and the gap fill also repeat the last valid picture, unflagged, when
+  the last grains were invalid. Before the first valid grain, and once the source has sent only
+  invalid grains for `CC_HOLD_MAX_S`, the picture is black and the state `no_signal` (log
+  `mxl_source_invalid`). `invalid_grains_total` counts them by `cause`: `flagged` (by the writer) or
+  `missing` (never written, or never finished).
 - **Limit.** After `CC_HOLD_MAX_S` (default 10 s; 0 holds forever) the held picture turns
   black (Y 64, Cb and Cr 512) and the grains carry `MXL_GRAIN_FLAG_INVALID`
   (state `no_signal`, log `mxl_hold_expired`). The output flow keeps its grain rate. MXL
@@ -424,7 +433,8 @@ output slice commit), `processing_seconds` (histogram per grain),
 `flow_reopens_total` (source flows re-opened after they were deleted or re-created under the
 same id, §5.3; 1.2.1); `channel_state` has the states `holding` and `no_signal` (1.2.1) and
 `unsupported` (1.2.3); `unsupported_grains_total` (grains skipped because they do not match the
-flow's format, §5.4; 1.2.3); process CPU. Grafana dashboard in `deploy/grafana/`.
+flow's format, §5.4; 1.2.3); `invalid_grains_total` (label `cause`: `flagged` or `missing`, §5.3);
+process CPU. Grafana dashboard in `deploy/grafana/`.
 
 ---
 
@@ -473,6 +483,10 @@ flow's format, §5.4; 1.2.3); process CPU. Grafana dashboard in `deploy/grafana/
   rate with each held grain the field of its own parity; a held source replaced by a flow with a
   mismatched grain rate keeps the hold and turns `no_signal` after the limit; flows whose `flow_def.json` does not match their grains leave the channel
   `unsupported`, counted, running.
+  `tests/integration/invalid_source.py`: a source with 47 % valid, 6 % flagged and 47 % missing
+  grains; every output grain is complete, an invalid one shows the last valid picture, both causes
+  are counted; the hold after an invalid last grain is valid; only invalid grains give black and
+  `no_signal`.
 - NMOS conformance: AMWA IS-04-01, IS-05-01, IS-05-02, BCP-007-03-01.
 - Performance (documented): channels per Precision 3930 core at 1080p50 and
   2160p50, with and without RGB gamut clip.

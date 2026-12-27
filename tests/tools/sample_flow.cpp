@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -66,6 +67,42 @@ int main(int argc, char** argv)
         }
         std::cout << "{\"ok\":true,\"head\":" << runtime.headIndex << ",\"checked\":" << checked << ",\"invalid\":" << invalid
                   << ",\"invalid_behind_head\":[" << listed << "]}\n";
+        return 0;
+    }
+    // --follow N: the next N grains, read one behind the head as they come: index, flags, valid slices
+    // and the first luma sample (mxl-cc-pattern --stamp).
+    if (auto const follow = std::atoi(arg(argc, argv, "--follow", "0").c_str()); follow > 0)
+    {
+        mxlFlowRuntimeInfo runtime{};
+        if (mxlFlowReaderGetRuntimeInfo(reader, &runtime) != MXL_STATUS_OK || runtime.headIndex == MXL_UNDEFINED_INDEX) return 1;
+        std::string rows;
+        int late = 0;
+        auto const last = runtime.headIndex + static_cast<std::uint64_t>(follow);
+        auto const until = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        for (auto next = runtime.headIndex; next < last && std::chrono::steady_clock::now() < until;)
+        {
+            if (mxlFlowReaderGetRuntimeInfo(reader, &runtime) != MXL_STATUS_OK) break;
+            if (runtime.headIndex <= next)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                continue;
+            }
+            mxlGrainInfo grain{};
+            std::uint8_t* data = nullptr;
+            if (mxlFlowReaderGetGrainNonBlocking(reader, next, &grain, &data) != MXL_STATUS_OK || data == nullptr)
+            {
+                ++late;
+            }
+            else
+            {
+                std::uint32_t word = 0;
+                std::memcpy(&word, data, sizeof(word));
+                rows += (rows.empty() ? "[" : ",[") + std::to_string(next) + "," + std::to_string(grain.flags) + "," + std::to_string(grain.validSlices) + "," +
+                        std::to_string((word >> 10) & 0x3ff) + "]";
+            }
+            ++next;
+        }
+        std::cout << "{\"ok\":true,\"late\":" << late << ",\"grains\":[" << rows << "]}\n";
         return 0;
     }
     mxlGrainInfo info{};

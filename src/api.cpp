@@ -82,6 +82,7 @@ Json channelView(ControlStore& store, RuntimeBoard& runtime, NmosNode& nmos, int
     obj["grains"] = Json::number(static_cast<double>(stats.grains));
     obj["flow_reopens"] = Json::number(static_cast<double>(stats.flowReopens));
     obj["unsupported_grains"] = Json::number(static_cast<double>(stats.unsupportedGrains));
+    obj["invalid_grains"] = Json::number(static_cast<double>(stats.flaggedGrains + stats.missingGrains));
     obj["source_label"] = Json::str(stats.sourceLabel);
     obj["source_domain"] = Json::str(route.domainId);
     obj["source_flow"] = Json::str(route.flowId);

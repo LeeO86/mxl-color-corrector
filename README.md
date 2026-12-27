@@ -111,6 +111,8 @@ While the source is gone or stalled, the output repeats its last grain at the gr
 
 Output indices only go up. A source that comes back a little later than the held grains (up to the stall threshold plus 8 grains) is waited for, and the output pauses for the difference. A source further behind (for example a writer indexing by UTC, 37 s behind TAI) gets the output flow made again in its own timing (`mxl_output_recreated`), which readers re-open.
 
+A source that loses data writes invalid grains or leaves grains out. For each of these the output grain is flagged invalid too, and shows the last valid picture. If the source sends only invalid grains for `CC_HOLD_MAX_S`, the output turns black and the state is `no_signal` (log `mxl_source_invalid`). `mxl_color_corrector_invalid_grains_total{channel,cause}` counts them: `flagged` by the writer, or `missing` (never written or never finished). The status has the sum as `invalid_grains`.
+
 Each channel reads on an MXL instance of its own, so a re-open always gets a new reader.
 
 Logs:
