@@ -239,6 +239,7 @@ button.btn.bypass[aria-pressed="true"] { background: var(--warn); color: #20180a
 
 /* Widgets (/widget/controls, /widget/bypass): fill the frame */
 .widget-root { position: relative; height: 100vh; display: flex; flex-direction: column; gap: .4rem; padding: .5rem; overflow: hidden; }
+.widget-root.lost > :not(.widget-error) { opacity: .35; pointer-events: none; }
 .widget-root > .empty { padding: .6rem; }
 .widget-error { position: absolute; left: .5rem; right: .5rem; bottom: .5rem; padding: .3rem .5rem; border-radius: 5px; background: var(--bad); color: #fff; font-size: .78rem; font-weight: 600; cursor: pointer; }
 .widget-head { display: flex; align-items: center; gap: .5rem; font-size: .85rem; min-width: 0; }

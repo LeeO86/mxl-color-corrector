@@ -43,7 +43,7 @@ const nmos = computed(() => live.status?.nmos || {});
         <dt>/livez</dt>
         <dd><Pill v-bind="code(probes.livez)" /></dd>
         <dt>/readyz</dt>
-        <dd><Pill v-bind="code(probes.readyz)" /> <span class="muted small">200 when serving and, with a registry, listed on its Query API</span></dd>
+        <dd><Pill v-bind="code(probes.readyz)" /> <span class="muted small">200 when serving and, with a registry, registered at least once since the start</span></dd>
         <dt>NMOS registered</dt>
         <dd><Pill :text="nmos.registry ? (nmos.registered ? 'yes' : 'no') : 'no registry'" :kind="nmos.registered ? 'ok' : nmos.registry ? 'warn' : 'neutral'" /></dd>
         <dt>Live updates</dt>
