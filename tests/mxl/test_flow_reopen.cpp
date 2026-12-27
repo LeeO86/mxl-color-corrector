@@ -284,6 +284,17 @@ TEST_CASE("two directories with one domain id: the live flow wins, not files lef
         CHECK(cc::findDomain(root, kDomain, kFlow) == live.string());
     }
     CHECK_FALSE(cc::flowLive((domain.root / "none").string(), kFlow));
+    // Both dead (or one far behind the clock): the directory in use stays.
+    for (auto const& dir : {origin, mirror})
+    {
+        std::filesystem::remove_all(dir / (std::string(kFlow) + ".mxl-flow"));
+    }
+    Writer first(origin);
+    Writer second(mirror);
+    first.write(100, 1);
+    second.write(100, 2);
+    CHECK(cc::findDomain(root, kDomain, kFlow, origin.string()) == origin.string());
+    CHECK(cc::findDomain(root, kDomain, kFlow, mirror.string()) == mirror.string());
 }
 
 TEST_CASE("only the own domain may be removed")

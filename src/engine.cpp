@@ -498,7 +498,7 @@ struct Engine::Impl
                         continue;
                     }
                 }
-                auto const foundDir = findDomain(config.scanPath, route.domainId, route.flowId);
+                auto const foundDir = findDomain(config.scanPath, route.domainId, route.flowId, sourceDir);
                 auto opened = foundDir.empty() ? SourceReader::Open::DomainMissing : source.open(foundDir, route.flowId);
                 VideoFormat format;
                 if (opened == SourceReader::Open::Ok)
@@ -680,7 +680,7 @@ struct Engine::Impl
                 if (now - writeSeenAt > 1.0 && now >= lookDue)
                 {
                     lookDue = now + 1.0;
-                    auto const dir = findDomain(config.scanPath, route.domainId, route.flowId);
+                    auto const dir = findDomain(config.scanPath, route.domainId, route.flowId, sourceDir);
                     if (!dir.empty() && dir != sourceDir && flowLive(dir, route.flowId))
                     {
                         lostSource(key, "flow_moved");

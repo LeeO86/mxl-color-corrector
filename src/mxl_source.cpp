@@ -131,7 +131,7 @@ bool flowLive(std::string const& domainDir, std::string const& flowId)
            info.runtime.headIndex != MXL_UNDEFINED_INDEX && mxlIndexToTimestamp(&info.config.common.grainRate, info.runtime.headIndex) + 500'000'000ull > mxlGetTime();
 }
 
-std::string findDomain(std::string const& root, std::string const& domainId, std::string const& flowId)
+std::string findDomain(std::string const& root, std::string const& domainId, std::string const& flowId, std::string const& current)
 {
     if (domainId.empty()) return {};
     std::vector<std::string> found;
@@ -142,7 +142,7 @@ std::string findDomain(std::string const& root, std::string const& domainId, std
         if (entry.is_directory(ec) && domainIdOf(entry.path()) == domainId) found.push_back(entry.path().string());
     }
     if (found.size() < 2) return found.empty() ? std::string() : found.front();
-    auto const rank = [&](std::string const& dir) { return flowLive(dir, flowId) ? 2 : flowFiles(dir, flowId).present() ? 1 : 0; };
+    auto const rank = [&](std::string const& dir) { return (flowLive(dir, flowId) ? 4 : flowFiles(dir, flowId).present() ? 2 : 0) + (dir == current ? 1 : 0); };
     return *std::max_element(found.begin(), found.end(), [&](auto const& a, auto const& b) { return rank(a) < rank(b); });
 }
 

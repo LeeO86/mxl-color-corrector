@@ -78,8 +78,9 @@ struct FlowFiles
 [[nodiscard]] bool flowLive(std::string const& domainDir, std::string const& flowId);
 
 // The directory of a domain below `root`, empty when there is none. A mirror can carry the id of its
-// origin: of several directories with the id, the one with the live flow wins, then one that has it.
-[[nodiscard]] std::string findDomain(std::string const& root, std::string const& domainId, std::string const& flowId);
+// origin: of several directories with the id, the one with the live flow wins, then one that has
+// it, `current` (the one read last) first.
+[[nodiscard]] std::string findDomain(std::string const& root, std::string const& domainId, std::string const& flowId, std::string const& current = {});
 
 // True when `dir` has this domain id and no other domain is inside: only then it may be removed.
 [[nodiscard]] bool removableDomain(std::string const& dir, std::string const& domainId);
