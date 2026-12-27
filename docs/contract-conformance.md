@@ -2,7 +2,7 @@
 
 State: version 1.2.5 plus "Unreleased" in the CHANGELOG, contract version 1.0 (27 December 2026). "Lab" means checked by hand with this code on one x86-64 host without a real replication agent. Requirements for the platform (PLT) are not listed.
 
-Gaps: HLT-2 (one part), CFG-4 (one setting), NMOS-26, WID-8, REL-6, REL-8, REL-9 (and so CON-1).
+Gaps: NMOS-1, NMOS-2, NMOS-26, HLT-2 (one part), CFG-4 (one setting), WID-8, REL-6, REL-8, REL-9 (and so CON-1).
 
 ## 1. Conformance
 
@@ -64,8 +64,8 @@ Gaps: HLT-2 (one part), CFG-4 (one setting), NMOS-26, WID-8, REL-6, REL-8, REL-9
 
 | Requirement | Status | Evidence or reason |
 | --- | --- | --- |
-| NMOS-1 | met | `src/nmos.cpp`, an own implementation; `tests/integration/lifecycle.py`. The AMWA test suite was not run |
-| NMOS-2 | met | Transport `urn:x-nmos:transport:mxl`, `mxl_domain_id`, `mxl_flow_id`. The AMWA test suite was not run |
+| NMOS-1 | gap | `src/nmos.cpp`, an own implementation. Lab: it registers with an nmos-cpp registry and is removed at the stop. But the AMWA tests IS-04-01, IS-05-01 and IS-05-02 have failures: parts of the resource paths are missing, `OPTIONS` answers 204, `version` changes at every request, and some answers do not match the schema |
+| NMOS-2 | gap | Transport `urn:x-nmos:transport:mxl`, `mxl_domain_id`, `mxl_flow_id`. But IS-05 is v1.1, and the AMWA test BCP-007-03-01 asks for v1.2 |
 | NMOS-3 | met | UUIDv5 of the seed; `lifecycle.py`: same ids after a restart |
 | NMOS-4 | met | The key is the channel number, which is the name of the port |
 | NMOS-5 | met | The seed is part of every UUIDv5 name |
@@ -197,8 +197,8 @@ Gaps: HLT-2 (one part), CFG-4 (one setting), NMOS-26, WID-8, REL-6, REL-8, REL-9
 | WID-4 | met | `src/api.cpp` |
 | WID-5 | met | Lab: 400, 404, 405 |
 | WID-6 | met | `WidgetPage.vue` |
-| WID-7 | met | The layout fills the frame; not measured again for this table |
-| WID-8 | gap | No action needs hover or a right click, but the compact controls are smaller than 44 px (only recommended) |
+| WID-7 | met | Measured in Chromium at `min_size`: no scroll bars |
+| WID-8 | gap | No action needs hover or a right click, but buttons are 17 to 36 px high at `min_size` (44 px is recommended) |
 | WID-9 | met | `WidgetPage.vue`: without the server the content is dimmed, locked and marked "Connection lost"; it reconnects by itself |
 | WID-10 | met | Reset needs a second press |
 | WID-11 | met | There is no login |
