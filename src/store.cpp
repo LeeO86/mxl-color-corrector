@@ -1,6 +1,7 @@
 #include "store.hpp"
 
 #include "util/json.hpp"
+#include "util/atomic_file.hpp"
 #include "util/log.hpp"
 
 #include <algorithm>
@@ -631,23 +632,7 @@ void ControlStore::persistLocked()
         presets.push(std::move(obj));
     }
     doc["presets"] = std::move(presets);
-    auto path = fs::path(statePath());
-    auto tmp = path;
-    tmp += ".tmp";
-    {
-        std::ofstream out(tmp);
-        if (!out)
-        {
-            logWarn("cannot write " + tmp.string());
-            return;
-        }
-        out << doc.dump();
-    }
-    fs::rename(tmp, path, ec);
-    if (ec)
-    {
-        logWarn("cannot replace state file " + path.string());
-    }
+    if (auto const error = writeFileAtomic(statePath(), doc.dump()); !error.empty()) logWarn(error);
 }
 
 void ControlStore::loadLocked()

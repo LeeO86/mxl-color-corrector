@@ -5,6 +5,7 @@
 #include "nmos.hpp"
 #include "store.hpp"
 
+#include <atomic>
 #include <string>
 
 namespace cc
@@ -17,6 +18,8 @@ struct Services
     NmosNode* nmos = nullptr;
     std::string const* ui = nullptr;
     bool serveNmos = false;
+    // Set once the output domain is there and the channels run; null: not checked (tests).
+    std::atomic<bool> const* started = nullptr;
 };
 
 void dispatchHttp(Services const& services, HttpRequest const& req, HttpResponse& res);

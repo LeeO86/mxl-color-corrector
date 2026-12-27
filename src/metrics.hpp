@@ -15,7 +15,7 @@ public:
     void observe(double seconds);
     [[nodiscard]] std::uint64_t count() const { return count_; }
     [[nodiscard]] double sum() const { return sum_; }
-    void write(std::string& out, std::string const& name, std::string const& labels, std::string const& help) const;
+    void write(std::string& out, std::string const& name, std::string const& labels) const;
 
 private:
     static constexpr double kBounds[8] = {0.0002, 0.0005, 0.001, 0.002, 0.005, 0.01, 0.02, 0.04};

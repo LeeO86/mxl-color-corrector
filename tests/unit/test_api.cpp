@@ -1,12 +1,16 @@
 #include "api.hpp"
 #include "http.hpp"
+#include "util/atomic_file.hpp"
 #include "version.hpp"
 
 #include <atomic>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <map>
 #include <netinet/in.h>
+#include <sstream>
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
@@ -300,4 +304,92 @@ TEST_CASE("a refused import keeps the routes")
     CHECK_FALSE(nmos.importRoutes(routes("not-a-uuid"), error));
     CHECK(nmos.route(1).enable);
     CHECK(nmos.route(1).flowId == flow);
+}
+
+TEST_CASE("readyz: starting, and not registered yet")
+{
+    auto dir = std::filesystem::temp_directory_path() / "mxl-cc-ready-test";
+    std::filesystem::create_directories(dir);
+    std::map<std::string, std::string> env{{"CC_CHANNELS", "2"}, {"CC_STATE_DIR", dir.string()}, {"NMOS_HOST_ADDRESS", "192.0.2.10"}};
+    auto readyz = [&](std::map<std::string, std::string> const& with, bool running) {
+        Config config = loadConfig(with, {});
+        ControlStore store(config);
+        RuntimeBoard runtime(2);
+        NmosNode nmos(config);
+        std::atomic<bool> started{running};
+        HttpRequest req;
+        req.method = "GET";
+        req.path = "/readyz";
+        HttpResponse res;
+        dispatchHttp(Services{&store, &runtime, &nmos, nullptr, false, &started}, req, res);
+        return std::to_string(res.status) + " " + res.body;
+    };
+    auto const starting = readyz(env, false);
+    CHECK(starting.rfind("503 ", 0) == 0);
+    CHECK(starting.find("\"status\":\"starting\"") != std::string::npos);
+    auto const alone = readyz(env, true);
+    CHECK(alone.rfind("200 ", 0) == 0);
+    CHECK(alone.find("nmos_registered") == std::string::npos);
+    env["NMOS_REGISTRY_ADDRESS"] = "192.0.2.1";
+    auto const waiting = readyz(env, true);
+    CHECK(waiting.rfind("503 ", 0) == 0);
+    CHECK(waiting.find("\"nmos_registered\":false") != std::string::npos);
+}
+
+TEST_CASE("metrics: one TYPE line per name")
+{
+    RuntimeBoard runtime(3);
+    std::istringstream lines(runtime.render(0));
+    std::map<std::string, int> types;
+    std::string line;
+    while (std::getline(lines, line))
+    {
+        if (line.rfind("# TYPE ", 0) == 0) ++types[line];
+    }
+    CHECK(types.size() > 10);
+    for (auto const& [name, count] : types)
+    {
+        CAPTURE(name);
+        CHECK(count == 1);
+    }
+}
+
+TEST_CASE("a state file survives a full volume")
+{
+    auto dir = std::filesystem::temp_directory_path() / "mxl-cc-full-test";
+    std::filesystem::create_directories(dir);
+    auto const path = (dir / "state.json").string();
+    REQUIRE(writeFileAtomic(path, "good").empty());
+    std::filesystem::remove(path + ".tmp");
+    std::filesystem::create_symlink("/dev/full", path + ".tmp"); // every write fails with ENOSPC
+    CHECK_FALSE(writeFileAtomic(path, "new").empty());
+    std::ifstream in(path);
+    std::string text;
+    in >> text;
+    CHECK(text == "good");
+}
+
+TEST_CASE("a refused receiver PATCH changes nothing")
+{
+    auto dir = std::filesystem::temp_directory_path() / "mxl-cc-staged-test";
+    std::filesystem::create_directories(dir);
+    NmosNode nmos(loadConfig({{"CC_CHANNELS", "1"}, {"CC_STATE_DIR", dir.string()}, {"NMOS_HOST_ADDRESS", "192.0.2.10"}}, {}));
+    HttpRequest req;
+    req.method = "GET";
+    req.path = "/x-nmos/connection/v1.1/single/receivers/" + nmos.summary().find("channels")->a[0].find("receiver_id")->text() + "/staged";
+    HttpResponse before;
+    nmos.handle(req, before);
+    auto patch = [&](std::string const& body) {
+        req.method = "PATCH";
+        req.body = body;
+        HttpResponse res;
+        nmos.handle(req, res);
+        return res.status;
+    };
+    CHECK(patch("{\"master_enable\":true,\"transport_params\":[{\"mxl_flow_id\":\"nope\"}]}") == 400);
+    CHECK(patch("{\"master_enable\":true,\"activation\":{\"mode\":\"activate_scheduled_absolute\"}}") == 400);
+    HttpResponse after;
+    req.method = "GET";
+    nmos.handle(req, after);
+    CHECK(after.body == before.body);
 }

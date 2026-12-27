@@ -4,6 +4,7 @@
 
 #include "mode.hpp"
 #include "util/json.hpp"
+#include "util/taiclock.hpp"
 #include "version.hpp"
 
 #include <cctype>
@@ -286,23 +287,27 @@ void dispatchHttp(Services const& services, HttpRequest const& req, HttpResponse
     }
     if (path == "/readyz")
     {
-        res.contentType = "text/plain";
-        if (services.nmos->ready())
-        {
-            res.status = 200;
-            res.body = "ok\n";
-        }
-        else
-        {
-            res.status = 503;
-            res.body = "not registered\n";
-        }
+        bool const started = services.started == nullptr || services.started->load();
+        bool const ready = started && services.nmos->ready();
+        Json body = Json::object();
+        body["status"] = Json::str(ready ? "ok" : !started ? "starting" : "not registered");
+        if (services.nmos->hasRegistry()) body["nmos_registered"] = Json::boolean(services.nmos->registered());
+        body["timing_trusted"] = Json::boolean(timingTrusted());
+        res.status = ready ? 200 : 503;
+        res.body = body.dump() + "\n";
         return;
     }
     if (path == "/metrics")
     {
         res.contentType = "text/plain; version=0.0.4";
         res.body = services.runtime->render(processCpuSeconds());
+        auto const gauge = [&](std::string const& name, std::string const& help, std::string const& labels, bool value) {
+            res.body += "# HELP mxl_color_corrector_" + name + " " + help + "\n# TYPE mxl_color_corrector_" + name + " gauge\nmxl_color_corrector_" + name +
+                        labels + (value ? " 1\n" : " 0\n");
+        };
+        gauge("build_info", "Version and MXL commit, always 1", std::string("{version=\"") + kVersion + "\",mxl_revision=\"" + CC_MXL_REVISION + "\"}", true);
+        gauge("timing_trusted", "1 when the host's TAI offset is the current TAI-UTC offset", "", timingTrusted());
+        if (services.nmos->hasRegistry()) gauge("nmos_registered", "1 while the node is registered (only with NMOS_REGISTRY_ADDRESS)", "", services.nmos->registered());
         return;
     }
     if (path == "/statusz" || path == "/api/v1/status")
