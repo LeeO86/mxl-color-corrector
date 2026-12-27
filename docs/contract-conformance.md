@@ -64,7 +64,7 @@ Gaps: NMOS-1, NMOS-2, NMOS-26, HLT-2 (one part), CFG-4 (one setting), WID-8, REL
 
 | Requirement | Status | Evidence or reason |
 | --- | --- | --- |
-| NMOS-1 | gap | `src/nmos.cpp`, an own implementation. Lab: it registers with an nmos-cpp registry and is removed at the stop. But the AMWA tests IS-04-01, IS-05-01 and IS-05-02 have failures: parts of the resource paths are missing, `OPTIONS` answers 204, `version` changes at every request, and some answers do not match the schema |
+| NMOS-1 | gap | `src/nmos.cpp`, an own implementation. Lab: it registers with an nmos-cpp registry and is removed at the stop. But the AMWA tests IS-04-01 (14 of 36) and IS-05-02 (38 of 55) have failures, and IS-05-01 gave no result: parts of the resource paths are missing, `OPTIONS` answers 204, `version` changes at every request, and some answers do not match the schema |
 | NMOS-2 | gap | Transport `urn:x-nmos:transport:mxl`, `mxl_domain_id`, `mxl_flow_id`. But IS-05 is v1.1, and the AMWA test BCP-007-03-01 asks for v1.2 |
 | NMOS-3 | met | UUIDv5 of the seed; `lifecycle.py`: same ids after a restart |
 | NMOS-4 | met | The key is the channel number, which is the name of the port |
