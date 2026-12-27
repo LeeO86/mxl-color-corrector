@@ -6,7 +6,7 @@ Part of [mxl-stack](https://github.com/LeeO86/mxl-stack), a collection of open-s
 
 ![mxl-color-corrector channel page: input/output wipe, colour wheels and master controls](docs/images/web-ui.png)
 
-Version 1.0.0 is the stable settings and API contract. A breaking change needs 2.0.0.
+Version 1.0.0 is the stable settings and API contract. A breaking change needs 2.0.0. [docs/contract-conformance.md](docs/contract-conformance.md) lists how far the corrector meets the media function contract, and the gaps.
 
 ## Build
 
@@ -21,7 +21,7 @@ MXL `release/v1.1` at `218ddaa0a08c12ffe75fc475ae65aa3d9eef16d7` is fetched by C
 
 ## Settings
 
-Environment overrides `CC_CONFIG_FILE`, which overrides the defaults. Unknown environment variables are ignored. An invalid value exits **78**. State the process writes (`state.json`, `routes.json`) lives only under `CC_STATE_DIR` (default `/config`). There are no secrets.
+Environment overrides `CC_CONFIG_FILE`, which overrides the defaults. Unknown environment variables are ignored. All settings are read at the start, so a change needs a restart. An invalid value exits **78** (except `CC_LOG_LEVEL`: an unknown level counts as `info`). State the process writes lives only under `CC_STATE_DIR` (default `/config`): `state.json` (corrections and presets) and `routes.json` (receiver connections). Save both to move an instance. There are no secrets.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -78,6 +78,7 @@ Two instances on one host need distinct `WEB_PORT` and `NMOS_PORT`. A port that 
 ## API
 
 - `GET /livez`, `GET /readyz`, `GET /metrics`, `GET /statusz`
+- `/readyz` answers JSON: `{"status": "ok", "nmos_registered": true, "timing_trusted": true}`. It is 200 once the process serves and, with a registry, the node was registered at least once since the start; before that it is 503 with `status` `starting` or `not registered`. It does not wait for a source. A registry that is lost later changes only `nmos_registered`, not the code.
 - `GET /api/v1/channels`, `GET/PATCH /api/v1/channels/{n}/controls`
 - `POST /api/v1/channels/{n}/bypass`, `/ab`, `/reset`
 - Presets: `GET/POST /api/v1/channels/{n}/presets`, `POST …/{name}/recall`, `DELETE …/{name}`, and the same under `/api/v1/presets` for every channel
@@ -90,17 +91,27 @@ Two instances on one host need distinct `WEB_PORT` and `NMOS_PORT`. A port that 
 - `GET /widgets`, `GET /widget/controls?channel=<n>`, `GET /widget/bypass?channel=<n>` (with `&theme=dark|light|transparent`), see [Widgets](#widgets)
 - IS-04 `/x-nmos/node/v1.3/` and IS-05 `/x-nmos/connection/v1.1/single/` on `NMOS_PORT`, and on `WEB_PORT` for the UI's activation form; the device lists the IS-05 control `urn:x-nmos:control:sr-ctrl/v1.1` with href `http://NMOS_HOST_ADDRESS:NMOS_PORT/x-nmos/connection/v1.1/`
 
-Import restores channels, presets and IS-05 routes. The `settings` object in an export is a snapshot for `production-export`; import does not change ports or identity, which stay on the environment. There is nothing secret to omit.
+Import replaces the channels, presets and IS-05 routes. It is not refused while on air: the picture changes at once. The `settings` object in an export is a snapshot for `production-export`; import does not change ports or identity, which stay on the environment. There is nothing secret to omit.
 
 ## Platform
 
 The image is `ghcr.io/leeo86/mxl-color-corrector:1.2.5`, uid 1000, pod network, MXL root hostPath `/Volumes/mxl`, writable `/config`. `deploy/k8s/deployment.yaml` sets `NMOS_HOST_ADDRESS` from `status.podIP`, `MXL_CLEANUP_ON_EXIT=true`, and `terminationGracePeriodSeconds: 20`. `production-down` should SIGTERM and then see the node and this instance's domain disappear.
+
+It works without Linux capabilities (`--cap-drop ALL --security-opt no-new-privileges`) and with a read-only root file system. It writes only the output domain and `CC_STATE_DIR`; it needs no temporary directory and no GPU.
+
+- **Flows:** one `video/v210` flow per channel, `CC_CHANNELS` in all. Size, rate and scan are those of the source; another format of the source gives a new flow id. The flow exists once the channel has a source, and it is made anew under the same id at every switch of the source. The history is `MXL_HISTORY_DURATION_NS` (200 ms).
+- **Ports:** receiver `CC <n> Video` feeds sender `CC <n> Video` (group hint `CC <n>:Video`), so tally can be followed upstream. The labels are fixed.
+- **Memory:** the output flows count towards the container: 53 MB per 1080p50 channel at 200 ms, about four times that at 2160p50. A full 1080p50 test with one channel used 114 MB in all.
+- **CPU:** see [CPU code](#cpu-code-cc_simd); a channel with neutral controls takes 0.16 cores at 1080p50 (Xeon Gold 6136).
+- **Time:** the media clock is the host's TAI clock. When its offset is not 37 s, the corrector logs `timing_untrusted`, shows it in `/readyz` and in the metric `mxl_color_corrector_timing_trusted`, and starts anyway.
+- **Output domain:** a directory whose `domain_def.json` has another id is not touched (exit 78). At the end the domain is removed only when it still has the own id and holds no other domain.
 
 ## Source gone, stalled or re-created
 
 A writer that restarts re-creates its flow under the same id, with a new data file. A channel re-opens it by itself, without an IS-05 activation:
 - at once on `MXL_ERR_FLOW_INVALID`, or when the head has stood for two grain periods and the flow's file is gone or replaced;
 - then after 100, 200 and 500 ms, and every second while it is missing;
+- every second while nothing is written, when another directory with the same domain id (origin and mirror) has the same flow and its newest grain is less than 500 ms old;
 - and at once when its files show up or change, for the whole time it is missing: its domain's `domain_def.json`, the flow directory and its data file, checked every 20 ms (three `stat` calls). The slower retries are left for flows that are there but do not open.
 
 A route to a flow that is not there yet (for example the corrector started before its source) is opened as soon as the flow shows up in a known domain, not after the next backoff step.
@@ -117,7 +128,7 @@ Each channel reads on an MXL instance of its own, so a re-open always gets a new
 
 Logs:
 - `mxl_source_stalled`;
-- `mxl_flow_recreated` (`reason=flow_invalid|flow_replaced`);
+- `mxl_flow_recreated` (`reason=flow_invalid|flow_replaced|flow_moved`);
 - `mxl_reader_error` (`reason=read_error`);
 - `mxl_flow_reopen_failed`;
 - `mxl_flow_reopened` (`attempts`, `after_ms`);
