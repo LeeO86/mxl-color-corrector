@@ -133,30 +133,6 @@ public:
         open_.clear();
     }
 
-    std::map<std::string, std::string> scan(std::string const& root) const
-    {
-        std::map<std::string, std::string> found;
-        auto consider = [&](std::filesystem::path const& dir) {
-            auto text = readFile(dir / "domain_def.json");
-            if (text.empty()) return;
-            try
-            {
-                auto doc = parseJson(text);
-                if (auto const* id = doc.find("id"); id && isUuid(id->text())) found[id->text()] = dir.string();
-            }
-            catch (JsonError const&)
-            {
-            }
-        };
-        std::error_code ec;
-        consider(root);
-        for (auto const& entry : std::filesystem::directory_iterator(root, ec))
-        {
-            if (entry.is_directory()) consider(entry.path());
-        }
-        return found;
-    }
-
 private:
     std::mutex mu_;
     std::map<std::string, mxlInstance> open_;
@@ -273,6 +249,7 @@ struct Engine::Impl
         std::uint64_t lastWrite = 0;
         double writeSeenAt = 0;
         bool stallHold = false;
+        double lookDue = 0; // next look for the flow in another directory
         // A source that is written, but only with invalid grains: since when, and whether the output
         // has turned black for it (CC_HOLD_MAX_S, as for a hold).
         double validAt = 0;
@@ -521,13 +498,12 @@ struct Engine::Impl
                         continue;
                     }
                 }
-                auto map = domains.scan(config.scanPath);
-                auto it = map.find(route.domainId);
-                auto opened = it == map.end() ? SourceReader::Open::DomainMissing : source.open(it->second, route.flowId);
+                auto const foundDir = findDomain(config.scanPath, route.domainId, route.flowId);
+                auto opened = foundDir.empty() ? SourceReader::Open::DomainMissing : source.open(foundDir, route.flowId);
                 VideoFormat format;
                 if (opened == SourceReader::Open::Ok)
                 {
-                    auto const domainDir = std::filesystem::path(it->second);
+                    auto const domainDir = std::filesystem::path(foundDir);
                     auto text = readFile(domainDir / (route.flowId + ".mxl-flow") / "flow_def.json");
                     if (text.empty()) text = readFile(domainDir / route.flowId / "flow_def.json");
                     if (text.empty())
@@ -555,13 +531,13 @@ struct Engine::Impl
                             logInfo("mxl_flow_reopen_failed channel=" + ch + " source=" + key + " reason=" + why + ", retrying at 100, 200, 500 ms, then every 1 s");
                         }
                         reopen.failed(now);
-                        watchFrom(it != map.end() ? it->second : sourceDir, route.flowId, now);
+                        watchFrom(!foundDir.empty() ? foundDir : sourceDir, route.flowId, now);
                         emitHeld();
                         continue;
                     }
                     // Not routed to a flow before (or a writer failure): back off, but open a flow
                     // of a known domain as soon as it shows up.
-                    watchFrom(it != map.end() ? it->second : sourceDir, route.flowId, now);
+                    watchFrom(!foundDir.empty() ? foundDir : sourceDir, route.flowId, now);
                     auto const until = now + backoffMs / 1000.0;
                     while (!stop.load() && monoNow() < until && !flowBack(route.flowId, monoNow()))
                     {
@@ -573,7 +549,7 @@ struct Engine::Impl
                     continue;
                 }
                 reader = source.reader();
-                sourceDir = it->second;
+                sourceDir = foundDir;
                 watchDir.clear();
                 if (reopen.active())
                 {
@@ -697,6 +673,18 @@ struct Engine::Impl
                         resumePending = true;
                         logInfo("mxl_source_stalled channel=" + ch + " source=" + key + " no write for " +
                                 std::to_string(static_cast<long>((now - writeSeenAt) * 1000.0)) + " ms, holding last frame");
+                    }
+                }
+                // The source may have moved to another directory with the same domain id (origin and
+                // mirror) and left this one's files behind.
+                if (now - writeSeenAt > 1.0 && now >= lookDue)
+                {
+                    lookDue = now + 1.0;
+                    auto const dir = findDomain(config.scanPath, route.domainId, route.flowId);
+                    if (!dir.empty() && dir != sourceDir && flowLive(dir, route.flowId))
+                    {
+                        lostSource(key, "flow_moved");
+                        continue;
                     }
                 }
             }

@@ -4,9 +4,11 @@
 #include "engine.hpp"
 #include "http.hpp"
 #include "metrics.hpp"
+#include "mxl_source.hpp"
 #include "nmos.hpp"
 #include "store.hpp"
 #include "util/log.hpp"
+#include "util/taiclock.hpp"
 #include "version.hpp"
 
 #include "webui.hpp"
@@ -72,12 +74,18 @@ int main()
     }
     std::string const offered = cpu.avx512 ? "avx512 (" + cpu.family + ")" : cpu.avx2 ? "avx2" : "scalar";
     cc::logInfo(std::string("simd ") + cc::simdName(simd.level) + " (CC_SIMD=" + simd.requested + ", cpu " + offered + ")");
+    if (!cc::timingTrusted())
+    {
+        cc::logError("timing_untrusted: the host's TAI offset is " + std::to_string(cc::hostTaiOffset()) + " s, expected " + std::to_string(cc::kTaiMinusUtc) +
+                     " s; grain times are wrong until the host clock is fixed");
+    }
     cc::ControlStore store(config);
     cc::RuntimeBoard runtime(config.channels);
     cc::NmosNode nmos(config);
     std::string ui(cc::webui::indexHtml());
     // The IS-04 and IS-05 APIs answer on WEB_PORT too: the UI's activation form is same-origin.
-    cc::Services services{&store, &runtime, &nmos, &ui, true};
+    std::atomic<bool> started{false};
+    cc::Services services{&store, &runtime, &nmos, &ui, true, &started};
     cc::HttpServer web([&](cc::HttpRequest const& req, cc::HttpResponse& res) { cc::dispatchHttp(services, req, res); });
     web.setWebSocket(
         "/api/v1/events", [&](std::string const& message) { cc::handleEvent(services, message); }, [&] { return cc::eventsHello(services); });
@@ -107,6 +115,7 @@ int main()
         cc::Engine engine(config, store, runtime, nmos);
         nmos.start();
         engine.start();
+        started = true;
         cc::logInfo("web port " + std::to_string(web.port()) + " nmos port " + std::to_string(config.nmosPort) + " address " + config.nmosHostAddress);
         while (gSignal.load() == 0)
         {
@@ -119,8 +128,8 @@ int main()
         if (config.cleanupOnExit)
         {
             std::error_code ec;
-            std::filesystem::remove_all(config.outputDomainDir, ec);
-            if (ec) cc::logError("failed to remove output domain " + config.outputDomainDir + ": " + ec.message());
+            if (!cc::removableDomain(config.outputDomainDir, config.outputDomainId)) cc::logError("output domain " + config.outputDomainDir + " not removed: it has another id now or holds another domain");
+            else if (std::filesystem::remove_all(config.outputDomainDir, ec); ec) cc::logError("failed to remove output domain " + config.outputDomainDir + ": " + ec.message());
             else cc::logInfo("removed output domain " + config.outputDomainDir);
         }
         if (std::chrono::steady_clock::now() > deadline) cc::logWarn("shutdown exceeded SHUTDOWN_TIMEOUT_S");

@@ -73,6 +73,17 @@ struct FlowFiles
 };
 [[nodiscard]] FlowFiles flowFiles(std::string const& domainDir, std::string const& flowId);
 
+// Whether the flow in this directory is written now: its newest grain is less than 500 ms old. The
+// files of a dead flow stay on disk, so that they are there says nothing.
+[[nodiscard]] bool flowLive(std::string const& domainDir, std::string const& flowId);
+
+// The directory of a domain below `root`, empty when there is none. A mirror can carry the id of its
+// origin: of several directories with the id, the one with the live flow wins, then one that has it.
+[[nodiscard]] std::string findDomain(std::string const& root, std::string const& domainId, std::string const& flowId);
+
+// True when `dir` has this domain id and no other domain is inside: only then it may be removed.
+[[nodiscard]] bool removableDomain(std::string const& dir, std::string const& domainId);
+
 // When to try again to open a flow that was deleted or re-created: at once, then after 100, 200
 // and 500 ms, then every second, counted from the first attempt's failure.
 class ReopenSchedule
