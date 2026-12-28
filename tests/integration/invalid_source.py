@@ -8,6 +8,8 @@ which source grain it shows.
    picture (never an old one from the source's ring), and both causes are counted.
 2. The writer is stopped with an invalid grain as its last: the held output is valid.
 3. A source with only invalid grains: black flagged invalid, state no_signal; then a valid one again.
+4. A source that goes away and comes back after 1 s with only invalid grains: black CC_HOLD_MAX_S
+   after the loss, not after the return.
 """
 
 import json
@@ -172,7 +174,19 @@ def main():
         wait_until("a valid source", lambda: channel()["state"] in ("running", "whole_grain"), 3)
         if any(g[1] & INVALID or age(g) for g in follow(out, 30)):
             raise SystemExit("the output is not the source again")
-        print("invalid source ok, flagged", flagged, "missing", missing)
+
+        # 4: away for 1 s, then only invalid grains.
+        procs[-1].wait(timeout=10)
+        lost = time.monotonic()
+        time.sleep(1.0)
+        reopens = metric("flow_reopens_total")
+        procs.append(writer("I", 6))
+        wait_until("a re-open", lambda: metric("flow_reopens_total") > reopens, 1)
+        wait_until("no_signal", lambda: channel()["state"] == "no_signal", 5)
+        limit = time.monotonic() - lost
+        if not 1.5 < limit < 2.7:
+            raise SystemExit(f"no_signal {limit:.1f} s after the loss, expected CC_HOLD_MAX_S (2 s)")
+        print("invalid source ok, flagged", flagged, "missing", missing, "no_signal after", round(limit, 2), "s")
     finally:
         for proc in procs:
             if proc.poll() is None:

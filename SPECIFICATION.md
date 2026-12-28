@@ -236,7 +236,8 @@ reader still holds the old file; its head stands, and a read past it returns
   grain keeps the flag, has all its slices, and carries the last valid output picture, never the
   source's payload. The hold and the gap fill also repeat the last valid picture, unflagged, when
   the last grains were invalid. Before the first valid grain, and once the source has sent only
-  invalid grains for `CC_HOLD_MAX_S`, the picture is black and the state `no_signal` (log
+  invalid grains for `CC_HOLD_MAX_S` (counted from the last valid picture, also when the source was
+  gone in between), the picture is black and the state `no_signal` (log
   `mxl_source_invalid`). `invalid_grains_total` counts them by `cause`: `flagged` (by the writer) or
   `missing` (never written, or never finished).
 - **Limit.** After `CC_HOLD_MAX_S` (default 10 s; 0 holds forever) the held picture turns

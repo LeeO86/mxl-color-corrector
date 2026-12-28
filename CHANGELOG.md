@@ -4,9 +4,10 @@
 
 ### Fixed
 
+- **A request with very deep JSON could end the process.** This was possible on the web port and on the NMOS port. JSON nested more than 64 levels deep is now refused with 400.
 - **An invalid or missing source grain no longer puts an old picture on the output.** When a source skips a grain (a gateway with packet loss), MXL marks it invalid but leaves the picture that was in that place of the ring before. The corrector copied that picture to the output, uncorrected and with all slices marked valid: up to a whole ring old (20 grains in the test). Readers that do not look at the invalid flag showed the picture jumping back. Now such an output grain shows the last valid corrected picture. It is still flagged invalid, as before.
 - **The hold works after an invalid grain.** When a source stopped and its last grain was invalid, the held output was flagged invalid from the start, so readers saw no signal at once instead of the held picture for `CC_HOLD_MAX_S`. The same happened when a gap in the output was filled. Both now repeat the last valid picture.
-- A source that sends only invalid grains for `CC_HOLD_MAX_S` now gives black and the state `no_signal`. The state stayed `running` before.
+- A source that sends only invalid grains for `CC_HOLD_MAX_S` now gives black and the state `no_signal`. The state stayed `running` before. When the source was gone before, the time counts from the loss.
 
 ### Added
 
