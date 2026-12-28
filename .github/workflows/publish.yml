@@ -7,6 +7,10 @@ on:
   # A git-<sha> image of any branch, e.g. for a lab test of a pull request.
   workflow_dispatch:
 
+# One run at a time per branch or tag, so two runs of one tag cannot both find its image missing.
+concurrency:
+  group: publish-${{ github.ref }}
+
 permissions:
   contents: read
   packages: write
@@ -51,8 +55,11 @@ jobs:
                 exit 1
               fi
             done
-            if docker buildx imagetools inspect "${image}:${ver}" >/dev/null 2>&1; then
+            if found="$(docker buildx imagetools inspect "${image}:${ver}" 2>&1)"; then
               echo "::error::${image}:${ver} already exists; a release tag is never moved (tag a new version instead)"
+              exit 1
+            elif ! grep -qF "${image}:${ver}: not found" <<< "$found"; then
+              echo "::error::cannot tell whether ${image}:${ver} exists: ${found}"
               exit 1
             fi
             echo "list=${image}:${ver}" >> "$GITHUB_OUTPUT"

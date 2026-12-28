@@ -253,12 +253,16 @@ TEST_CASE("yes/no settings and the log level refuse other words")
         {
             CAPTURE(key);
             CAPTURE(value);
+            if (std::string(key) == "CC_LOG_LEVEL" && *value == '\0') continue; // empty is not set, see below
             CHECK_THROWS_WITH_AS(loadConfig({{key, value}}, {}), doctest::Contains(key), ConfigError);
         }
     }
     CHECK(loadConfig({{"CC_LOG_LEVEL", "WARN"}}, {}).logLevel == "warn");
     CHECK(loadConfig({{"CC_LOG_LEVEL", "warning"}}, {}).logLevel == "warn");
     CHECK_THROWS_AS(loadConfig({{"CC_LOG_LEVEL", "debug"}}, {}), ConfigError);
+    // Empty is not set: compose writes ${VAR:-} this way.
+    CHECK(loadConfig({{"CC_LOG_LEVEL", ""}}, {}).logLevel == "info");
+    CHECK(loadConfig({{"CC_LOG_LEVEL", ""}}, {{"CC_LOG_LEVEL", "error"}}).logLevel == "error");
 }
 
 TEST_CASE("STATE_DIR is a second name of CC_STATE_DIR")
@@ -271,4 +275,10 @@ TEST_CASE("STATE_DIR is a second name of CC_STATE_DIR")
     CHECK(loadConfig({{"STATE_DIR", "/data"}, {"CC_STATE_DIR", "/data"}}, {}).stateDir == "/data");
     CHECK_THROWS_WITH_AS(loadConfig({{"STATE_DIR", "/data"}, {"CC_STATE_DIR", "/config"}}, {}), doctest::Contains("STATE_DIR"), ConfigError);
     CHECK_THROWS_AS(loadConfig({{"STATE_DIR", "/data"}}, {{"CC_STATE_DIR", "/config"}}), ConfigError);
+    CHECK(loadConfig({{"STATE_DIR", "/data/"}, {"CC_STATE_DIR", "/data"}}, {}).stateDir == "/data");
+    CHECK(loadConfig({{"STATE_DIR", ""}, {"CC_STATE_DIR", "/data"}}, {}).stateDir == "/data");
+    CHECK(loadConfig({{"STATE_DIR", "/data"}, {"CC_STATE_DIR", ""}}, {}).stateDir == "/data");
+    auto const empty = loadConfig({{"STATE_DIR", ""}, {"CC_STATE_DIR", ""}}, {});
+    CHECK(empty.stateDir == "/config");
+    CHECK(empty.origins.at("CC_STATE_DIR") == "default");
 }
