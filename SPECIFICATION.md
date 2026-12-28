@@ -334,9 +334,10 @@ https://github.com/LeeO86/mxl-multiviewer/blob/main/docs/mxl-interlaced.md
   whole; a refused one (400, or 423 while an activation is scheduled) changes nothing.
 - The sender's `master_enable: false` releases the channel's flow writer, so the flow leaves the
   domain. Reader, processing, preview and hold go on into two grains of memory; `true` writes the
-  same flow id again from the next grain. Kept in `routes.json` (`sender_master_enable`, only when false).
+  same flow id again from the next grain. Domain and flow ids are compared as UUIDs. Kept in `routes.json` (`sender_master_enable`, only when false).
 - The registry gets the resources as the Node API shows them, and again only when one changed
-  (its `version`). A flow id that is gone is deleted there. A 404 to the heartbeat registers all again.
+  (its `version`). A flow id that is gone is deleted there. A 404 to the heartbeat registers all again
+  (one of the Query API does not: it can be behind). Leftovers of an earlier run are deleted once, at the start.
 - Receiver activations are accepted even if the domain or flow does not exist yet
   (`waiting`, retry with backoff); the IS-04 `subscription` is updated. A source flow
   re-created under the same id is re-opened without an activation (§5.3).
