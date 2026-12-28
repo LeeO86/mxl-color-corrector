@@ -242,3 +242,33 @@ TEST_CASE("JSON deeper than 64 levels is refused")
     for (int i = 0; i < 1000; ++i) wide += "[{}],";
     CHECK(parseJson(wide + "1]").a.size() == 1001);
 }
+
+TEST_CASE("yes/no settings and the log level refuse other words")
+{
+    for (char const* yes : {"true", "1", "yes", "on", "TRUE", "On"}) CHECK(loadConfig({{"MXL_CLEANUP_ON_EXIT", yes}}, {}).cleanupOnExit);
+    for (char const* no : {"false", "0", "no", "off", "False", "OFF"}) CHECK_FALSE(loadConfig({{"MXL_CLEANUP_ON_EXIT", no}}, {}).cleanupOnExit);
+    for (char const* key : {"MXL_CLEANUP_ON_EXIT", "CC_RGB_CLIP", "NMOS_DNS_SD", "CC_LOG_LEVEL"})
+    {
+        for (char const* value : {"enabled", "2", ""})
+        {
+            CAPTURE(key);
+            CAPTURE(value);
+            CHECK_THROWS_WITH_AS(loadConfig({{key, value}}, {}), doctest::Contains(key), ConfigError);
+        }
+    }
+    CHECK(loadConfig({{"CC_LOG_LEVEL", "WARN"}}, {}).logLevel == "warn");
+    CHECK(loadConfig({{"CC_LOG_LEVEL", "warning"}}, {}).logLevel == "warn");
+    CHECK_THROWS_AS(loadConfig({{"CC_LOG_LEVEL", "debug"}}, {}), ConfigError);
+}
+
+TEST_CASE("STATE_DIR is a second name of CC_STATE_DIR")
+{
+    CHECK(loadConfig({}, {}).stateDir == "/config");
+    auto const cfg = loadConfig({{"STATE_DIR", "/data"}}, {});
+    CHECK(cfg.stateDir == "/data");
+    CHECK(cfg.origins.at("CC_STATE_DIR") == "environment");
+    CHECK(loadConfig({}, {{"STATE_DIR", "/data"}}).stateDir == "/data");
+    CHECK(loadConfig({{"STATE_DIR", "/data"}, {"CC_STATE_DIR", "/data"}}, {}).stateDir == "/data");
+    CHECK_THROWS_WITH_AS(loadConfig({{"STATE_DIR", "/data"}, {"CC_STATE_DIR", "/config"}}, {}), doctest::Contains("STATE_DIR"), ConfigError);
+    CHECK_THROWS_AS(loadConfig({{"STATE_DIR", "/data"}}, {{"CC_STATE_DIR", "/config"}}), ConfigError);
+}

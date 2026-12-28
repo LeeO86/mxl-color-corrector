@@ -10,6 +10,7 @@
 #include <netinet/in.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -19,8 +20,15 @@ namespace cc
 {
 namespace
 {
-bool parseBool(std::string const& text, bool& ok)
+std::string lower(std::string text)
 {
+    for (char& c : text) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return text;
+}
+
+bool parseBool(std::string const& value, bool& ok)
+{
+    auto const text = lower(value);
     ok = true;
     if (text == "1" || text == "true" || text == "on" || text == "yes") return true;
     if (text == "0" || text == "false" || text == "off" || text == "no") return false;
@@ -129,6 +137,7 @@ std::string hostnameString()
 
 bool knownSetting(std::string const& key)
 {
+    if (key == "STATE_DIR") return true; // the second name of CC_STATE_DIR
     for (auto const& [k, _] : settingValues(Config{}))
     {
         if (key == k) return true;
@@ -193,7 +202,7 @@ Config loadConfig(std::map<std::string, std::string> const& env, std::map<std::s
     cfg.rgbClip = parseBool(rgb, ok);
     if (!ok)
     {
-        throw ConfigError("CC_RGB_CLIP must be on or off");
+        throw ConfigError("CC_RGB_CLIP must be true or false (also 1/0, yes/no, on/off)");
     }
     auto offset = lookup(env, file, "CC_READ_OFFSET_GRAINS", "");
     if (!offset.empty())
@@ -230,7 +239,7 @@ Config loadConfig(std::map<std::string, std::string> const& env, std::map<std::s
     cfg.nmosDnsSd = parseBool(lookup(env, file, "NMOS_DNS_SD", "false"), ok);
     if (!ok)
     {
-        throw ConfigError("NMOS_DNS_SD must be true or false");
+        throw ConfigError("NMOS_DNS_SD must be true or false (also 1/0, yes/no, on/off)");
     }
     cfg.nmosPort = parseInt(lookup(env, file, "NMOS_PORT", "3292"), ok);
     if (!ok || cfg.nmosPort < 0 || cfg.nmosPort > 65535)
@@ -247,8 +256,17 @@ Config loadConfig(std::map<std::string, std::string> const& env, std::map<std::s
     {
         throw ConfigError("NMOS_SEED is empty");
     }
-    cfg.stateDir = lookup(env, file, "CC_STATE_DIR", "/config");
-    cfg.logLevel = lookup(env, file, "CC_LOG_LEVEL", "info");
+    cfg.stateDir = lookup(env, file, "CC_STATE_DIR", lookup(env, file, "STATE_DIR", "/config"));
+    if (provided(env, file, "STATE_DIR") && lookup(env, file, "STATE_DIR", "") != cfg.stateDir)
+    {
+        throw ConfigError("CC_STATE_DIR and STATE_DIR are two names of one setting and have different values");
+    }
+    cfg.logLevel = lower(lookup(env, file, "CC_LOG_LEVEL", "info"));
+    if (cfg.logLevel == "warning") cfg.logLevel = "warn";
+    if (cfg.logLevel != "error" && cfg.logLevel != "warn" && cfg.logLevel != "info")
+    {
+        throw ConfigError("CC_LOG_LEVEL must be error, warn or info");
+    }
     cfg.previewFps = parseInt(lookup(env, file, "CC_PREVIEW_FPS", "4"), ok);
     if (!ok || cfg.previewFps < 1 || cfg.previewFps > 30)
     {
@@ -272,7 +290,7 @@ Config loadConfig(std::map<std::string, std::string> const& env, std::map<std::s
     cfg.cleanupOnExit = parseBool(lookup(env, file, "MXL_CLEANUP_ON_EXIT", "false"), ok);
     if (!ok)
     {
-        throw ConfigError("MXL_CLEANUP_ON_EXIT must be true or false");
+        throw ConfigError("MXL_CLEANUP_ON_EXIT must be true or false (also 1/0, yes/no, on/off)");
     }
     cfg.historyDurationNs = parseU64(lookup(env, file, "MXL_HISTORY_DURATION_NS", "200000000"), ok);
     if (!ok || cfg.historyDurationNs == 0)
@@ -342,6 +360,10 @@ Config loadConfig(std::map<std::string, std::string> const& env, std::map<std::s
     for (auto const& [key, _] : settingValues(cfg))
     {
         cfg.origins[key] = env.count(key) ? "environment" : file.count(key) ? "file" : "default";
+    }
+    if (cfg.origins["CC_STATE_DIR"] == "default" && provided(env, file, "STATE_DIR"))
+    {
+        cfg.origins["CC_STATE_DIR"] = env.count("STATE_DIR") ? "environment" : "file";
     }
     return cfg;
 }
