@@ -425,7 +425,7 @@ Env > JSON file (`CC_CONFIG_FILE`) > defaults; invalid configuration exits 78.
 | `CC_CONFIG_FILE` | unset |
 | `HOST_ID` | hostname; label alias, and address alias only when it is an IP literal |
 
-`/readyz` is 200 when the process is serving and, if `NMOS_REGISTRY_ADDRESS` is set, the node was visible on the Query API at least once since the start. The JSON body and the metric `nmos_registered` show a registry that is lost later. `/livez` is process liveness. SIGTERM deregisters the node, releases MXL readers and writers, removes the output domain when `MXL_CLEANUP_ON_EXIT=true`, and exits 143. `GET/POST /api/v1/config/export` and `/import` round-trip channels, presets and IS-05 routes. There are no secrets in this function.
+`/readyz` is 200 when the process is serving and, if `NMOS_REGISTRY_ADDRESS` is set, the node was visible on the Query API at least once since the start. The JSON body and the metric `nmos_registered` show a registry that is lost later. `/livez` is process liveness. SIGTERM deregisters the node, releases MXL readers and writers, removes the output domain when `MXL_CLEANUP_ON_EXIT=true` and no other process writes a flow in it, and exits 143. `GET/POST /api/v1/config/export` and `/import` round-trip channels, presets and IS-05 routes. There are no secrets in this function.
 
 ---
 

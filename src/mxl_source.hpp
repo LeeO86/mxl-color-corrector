@@ -85,6 +85,10 @@ struct FlowFiles
 // True when `dir` has this domain id and no other domain is inside: only then it may be removed.
 [[nodiscard]] bool removableDomain(std::string const& dir, std::string const& domainId);
 
+// True while a process has a flow of this domain open for writing: MXL writers hold a shared lock on
+// the flow's data file, readers none (mxlGarbageCollectFlows tests the same way).
+[[nodiscard]] bool hasActiveWriter(std::string const& dir);
+
 // When to try again to open a flow that was deleted or re-created: at once, then after 100, 200
 // and 500 ms, then every second, counted from the first attempt's failure. `delay` puts the first
 // attempt off.

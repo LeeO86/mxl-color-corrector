@@ -18,6 +18,7 @@
 - A refused receiver PATCH leaves `/staged` as it was. Activation modes other than `activate_immediate` answer 400; they were accepted and ignored before.
 - A full state volume no longer destroys `state.json` or `routes.json`: they are written to a temporary file, synced and renamed.
 - `/metrics` had a `# TYPE` line per channel for the histograms; now one per metric.
+- **A stopping corrector removed the output domain of its replacement.** With `MXL_CLEANUP_ON_EXIT=true` and two correctors with the same settings for a moment (the new one started before the old one had ended), the one that stopped deleted the domain the other one was writing into. The domain now stays while another process writes a flow in it (log `domain_cleanup_skipped`). A domain that was removed while no flow was written is made again before the next flow.
 - `MXL_CLEANUP_ON_EXIT` checks the domain id again just before the removal, and keeps a directory that holds another domain.
 - A widget says "Connection lost" and is locked while the server does not answer. It showed the old state as if it were current.
 

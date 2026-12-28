@@ -5,10 +5,13 @@
 #include <mxl/time.h>
 
 #include <algorithm>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <sys/file.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <vector>
 
 namespace cc
@@ -155,6 +158,21 @@ bool removableDomain(std::string const& dir, std::string const& domainId)
         if (std::filesystem::exists(entry.path() / "domain_def.json", ec)) return false;
     }
     return !ec;
+}
+
+bool hasActiveWriter(std::string const& dir)
+{
+    std::error_code ec;
+    for (auto const& entry : std::filesystem::directory_iterator(dir, ec))
+    {
+        if (entry.path().extension() != ".mxl-flow") continue;
+        int const fd = ::open((entry.path() / "data").c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd < 0) continue;
+        bool const active = ::flock(fd, LOCK_EX | LOCK_NB) != 0;
+        ::close(fd);
+        if (active) return true;
+    }
+    return false;
 }
 
 double ReopenSchedule::delayAfter(int failures)

@@ -129,6 +129,9 @@ int main()
         {
             std::error_code ec;
             if (!cc::removableDomain(config.outputDomainDir, config.outputDomainId)) cc::logError("output domain " + config.outputDomainDir + " not removed: it has another id now or holds another domain");
+            // The own writers are closed: a lock is another process with the same settings, for example the
+            // replacement that started before this one ended.
+            else if (cc::hasActiveWriter(config.outputDomainDir)) cc::logWarn("domain_cleanup_skipped path=" + config.outputDomainDir + ": another process writes a flow in it");
             else if (std::filesystem::remove_all(config.outputDomainDir, ec); ec) cc::logError("failed to remove output domain " + config.outputDomainDir + ": " + ec.message());
             else cc::logInfo("removed output domain " + config.outputDomainDir);
         }

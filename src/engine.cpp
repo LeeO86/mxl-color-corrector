@@ -62,6 +62,8 @@ bool isBt709(std::string const& colorspace)
     return text.empty() || text.find("709") != std::string::npos;
 }
 
+constexpr char kDomainLabel[] = "MXL Color Corrector";
+
 // This function's own output domain, and the domain scan. Sources are read on an MXL instance of
 // each channel's own (SourceReader).
 class DomainCache
@@ -83,8 +85,6 @@ public:
         idMismatch = false;
         std::lock_guard lock(mu_);
         if (auto it = open_.find(dir); it != open_.end()) return it->second;
-        std::error_code ec;
-        std::filesystem::create_directories(dir, ec);
         auto def = std::filesystem::path(dir) / "domain_def.json";
         if (std::filesystem::exists(def))
         {
@@ -104,23 +104,22 @@ public:
                 return nullptr;
             }
         }
-        else
-        {
-            std::ofstream out(def);
-            // BCP-007-03 requires id, label, description and tags.
-            out << "{\"id\":\"" << id << "\",\"label\":\"" << label << "\",\"description\":\"Output domain of mxl-color-corrector\",\"tags\":{}}\n";
-        }
-        auto options = std::filesystem::path(dir) / "options.json";
-        if (!std::filesystem::exists(options))
-        {
-            std::ofstream out(options);
-            out << "{\"urn:x-mxl:option:history_duration/v1.0\": " << historyNs << "}\n";
-        }
+        writeFiles(dir, id, label, historyNs);
         auto* instance = mxlCreateInstance(dir.c_str(), nullptr);
         if (instance == nullptr) return nullptr;
         mxlGarbageCollectFlows(instance);
         open_[dir] = instance;
         return instance;
+    }
+
+    // Makes the domain's directory and files again when someone removed them (a flow in a domain
+    // without domain_def.json is not found).
+    void restoreOwn(std::string const& dir, std::string const& id, std::string const& label, std::uint64_t historyNs)
+    {
+        std::lock_guard lock(mu_);
+        if (std::filesystem::exists(std::filesystem::path(dir) / "domain_def.json")) return;
+        logWarn("output_domain_lost path=" + dir + ", made again");
+        writeFiles(dir, id, label, historyNs);
     }
 
     void closeAll()
@@ -134,6 +133,25 @@ public:
     }
 
 private:
+    static void writeFiles(std::string const& dir, std::string const& id, std::string const& label, std::uint64_t historyNs)
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        auto def = std::filesystem::path(dir) / "domain_def.json";
+        if (!std::filesystem::exists(def))
+        {
+            std::ofstream out(def);
+            // BCP-007-03 requires id, label, description and tags.
+            out << "{\"id\":\"" << id << "\",\"label\":\"" << label << "\",\"description\":\"Output domain of mxl-color-corrector\",\"tags\":{}}\n";
+        }
+        auto options = std::filesystem::path(dir) / "options.json";
+        if (!std::filesystem::exists(options))
+        {
+            std::ofstream out(options);
+            out << "{\"urn:x-mxl:option:history_duration/v1.0\": " << historyNs << "}\n";
+        }
+    }
+
     std::mutex mu_;
     std::map<std::string, mxlInstance> open_;
 };
@@ -170,7 +188,7 @@ struct Engine::Impl
     void ensureOutput()
     {
         bool mismatch = false;
-        output = domains.openOwn(config.outputDomainDir, config.outputDomainId, "MXL Color Corrector", config.historyDurationNs, mismatch);
+        output = domains.openOwn(config.outputDomainDir, config.outputDomainId, kDomainLabel, config.historyDurationNs, mismatch);
         if (mismatch)
         {
             throw std::runtime_error("domain_def.json id does not match MXL_OUTPUT_DOMAIN_ID");
@@ -599,6 +617,7 @@ struct Engine::Impl
                     auto json = flowJson(flowId, label, "CC " + ch + ":Video", format, sourceId, nmos.deviceId());
                     bool created = false;
                     mxlFlowConfigInfo outConfig{};
+                    domains.restoreOwn(config.outputDomainDir, config.outputDomainId, kDomainLabel, config.historyDurationNs);
                     if (mxlCreateFlowWriter(output, json.c_str(), nullptr, &writer, &outConfig, &created) != MXL_STATUS_OK || writer == nullptr)
                     {
                         logError("mxlCreateFlowWriter failed for channel " + ch);

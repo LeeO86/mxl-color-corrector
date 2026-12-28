@@ -39,7 +39,7 @@ Environment overrides `CC_CONFIG_FILE`, which overrides the defaults. Unknown en
 | `MXL_OUTPUT_DOMAIN_DIR` | `/Volumes/mxl/cc-<8 hex>` | This function's domain directory |
 | `MXL_OUTPUT_DOMAIN_ID` | UUIDv5 of `NMOS_SEED` | This function's domain id |
 | `MXL_HISTORY_DURATION_NS` | `200000000` | Written into a new domain's `options.json` only |
-| `MXL_CLEANUP_ON_EXIT` | `false` | On shutdown, delete only this function's output domain |
+| `MXL_CLEANUP_ON_EXIT` | `false` | On shutdown, delete only this function's output domain; it stays while another process writes a flow in it |
 | `NMOS_REGISTRY_ADDRESS` | empty | Static registry. Empty means do not register |
 | `NMOS_REGISTRY_PORT` | `3210` | Registration API |
 | `NMOS_QUERY_ADDRESS` | registry address | Query API host |
@@ -104,7 +104,7 @@ It works without Linux capabilities (`--cap-drop ALL --security-opt no-new-privi
 - **Memory:** the output flows count towards the container: 53 MB per 1080p50 channel at 200 ms, about four times that at 2160p50. A full 1080p50 test with one channel used 114 MB in all.
 - **CPU:** see [CPU code](#cpu-code-cc_simd); a channel with neutral controls takes 0.16 cores at 1080p50 (Xeon Gold 6136).
 - **Time:** the media clock is the host's TAI clock. When its offset is not 37 s, the corrector logs `timing_untrusted`, shows it in `/readyz` and in the metric `mxl_color_corrector_timing_trusted`, and starts anyway.
-- **Output domain:** a directory whose `domain_def.json` has another id is not touched (exit 78). At the end the domain is removed only when it still has the own id and holds no other domain.
+- **Output domain:** a directory whose `domain_def.json` has another id is not touched (exit 78). At the end the domain is removed only when it still has the own id, holds no other domain, and no other process writes a flow in it (a replacement that started early).
 
 ## Source gone, stalled or re-created
 

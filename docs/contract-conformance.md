@@ -112,7 +112,7 @@ Gaps: NMOS-1, NMOS-2, NMOS-26, HLT-2 (one part), CFG-4 (one setting), WID-8, REL
 | HLT-1 | met | 200 while the process answers, without any external system. A media thread that hangs is not noticed |
 | HLT-2 | gap | Met for API and registration (`lifecycle.py`). But a channel has no output flow on disk before its first source, because the format follows the source; `/readyz` is 200 then |
 | HLT-3 | met | Sources are not part of it |
-| HLT-4 | met | One thread per connection; `lifecycle.py` with a client that does not read. Not tested on a fully loaded host |
+| HLT-4 | met | One thread per connection; `lifecycle.py` with a client that does not read; lab: 1200 idle connections on the web port and on the NMOS port (limit 1024 open files), both ports and the probes answer. Not tested on a fully loaded host |
 | HLT-5 | met | 503 `starting` until the channels run |
 | HLT-6 | met | README "Ports and exit codes"; lab: 75, 78, 143 |
 
@@ -121,7 +121,7 @@ Gaps: NMOS-1, NMOS-2, NMOS-26, HLT-2 (one part), CFG-4 (one setting), WID-8, REL
 | Requirement | Status | Evidence or reason |
 | --- | --- | --- |
 | SHD-1 | met | End of `src/main.cpp`; `lifecycle.py` |
-| SHD-2 | met | `removableDomain()`: own id, no other domain inside; `tests/mxl/test_flow_reopen.cpp` |
+| SHD-2 | met | `removableDomain()`: own id, no other domain inside; `hasActiveWriter()`: no other process writes in it; `tests/mxl/test_flow_reopen.cpp`, `tests/integration/overlap.py` |
 | SHD-3 | not applicable | No child processes or long jobs |
 | SHD-4 | met | Lab: 4.6 s with a registry that does not answer (limit 10 s) |
 | SHD-5 | met | Lab: SIGKILL and start, same ids, the channel runs |

@@ -309,6 +309,20 @@ TEST_CASE("only the own domain may be removed")
     CHECK_FALSE(cc::removableDomain(domain.dir.string(), kDomain));
 }
 
+TEST_CASE("a domain with an open writer shows as written, one with only a reader does not")
+{
+    TempDomain domain;
+    auto const dir = domain.dir.string();
+    CHECK_FALSE(cc::hasActiveWriter(dir));
+    Writer writer(domain.dir);
+    cc::SourceReader source;
+    REQUIRE(source.open(dir, kFlow) == cc::SourceReader::Open::Ok);
+    CHECK(cc::hasActiveWriter(dir));
+    // As a killed writer leaves it: the files stay, nobody has them open for writing.
+    std::filesystem::copy(domain.dir, domain.root / "dead", std::filesystem::copy_options::recursive);
+    CHECK_FALSE(cc::hasActiveWriter((domain.root / "dead").string()));
+}
+
 TEST_CASE("re-open schedule: at once, then 100, 200, 500 ms, then every second")
 {
     cc::ReopenSchedule schedule;
