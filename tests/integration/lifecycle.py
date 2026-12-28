@@ -169,7 +169,7 @@ def main():
             raise SystemExit(f"node lacks required IS-04 fields: {sorted(missing)}")
         # A controller finds the IS-05 API through the device's control.
         controls = [d.get("controls") for d in Registry.devices.values()]
-        want = [{"href": f"http://10.255.0.1:{NMOS}/x-nmos/connection/v1.1/", "type": "urn:x-nmos:control:sr-ctrl/v1.1"}]
+        want = [{"href": f"http://10.255.0.1:{NMOS}/x-nmos/connection/{v}/", "type": f"urn:x-nmos:control:sr-ctrl/{v}"} for v in ("v1.1", "v1.2")]
         if controls != [want]:
             raise SystemExit(f"device controls {controls}, expected {want}")
         # The registry goes away: still ready, shown in the body and in a metric. It comes back empty:

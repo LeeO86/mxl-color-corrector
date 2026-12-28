@@ -5,6 +5,8 @@
 #include "util/json.hpp"
 
 #include <atomic>
+#include <condition_variable>
+#include <cstdint>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -19,6 +21,7 @@ struct NmosRoute
     std::string domainId;
     std::string flowId;
     std::string senderId;
+    bool senderEnable = true; // master_enable of the channel's own sender
 };
 
 struct OutputFormat
@@ -33,6 +36,7 @@ struct OutputFormat
     // stays the declared frame rate, as IS-04 has it for interlaced video; MXL's grains are fields.
     std::string interlaceMode = "progressive";
     std::string colorspace = "BT709";
+    bool operator==(OutputFormat const&) const = default;
 };
 
 class NmosNode
@@ -58,44 +62,71 @@ public:
     bool importRoutes(Json const& routes, std::string& error, bool apply = true);
 
 private:
+    // The staged or active state of an IS-05 sender or receiver. Empty strings are null; a sender's
+    // staged parameters can also be "auto".
     struct Leg
     {
         bool master = false;
         std::string domainId;
         std::string flowId;
-        std::string senderId;
+        std::string peerId; // sender_id of a receiver, receiver_id of a sender
+        std::string mode;   // the activation: pending on /staged, the last one on /active
+        std::string requestedTime;
+        std::string activationTime;
+    };
+    struct Port
+    {
+        std::string id;
+        std::string version; // IS-04
+        Leg staged;
+        Leg active;
+        std::int64_t due = 0; // TAI ns of a scheduled activation, 0 for none
     };
     struct Channel
     {
-        std::string receiverId;
+        Port receiver;
+        Port sender;
         std::string sourceId;
-        std::string senderId;
-        std::string flowId;
-        Leg staged;
-        Leg active;
+        std::string essenceVersion; // of the Source and the Flow
         OutputFormat format;
     };
+    struct Resource
+    {
+        std::string type; // node, device, source, flow, sender or receiver
+        Json data;
+    };
 
-    [[nodiscard]] std::string version() const;
-    [[nodiscard]] std::string receiverJson(Channel const& channel, std::string const& version) const;
-    [[nodiscard]] std::string senderJson(Channel const& channel, std::string const& version) const;
-    [[nodiscard]] std::string connectionJson(bool sender, Channel const& channel, Leg const& leg, std::string const& version, bool staged) const;
-    void activate(Channel& channel);
+    [[nodiscard]] std::string nextVersion();
+    [[nodiscard]] Json nodeJson() const;
+    [[nodiscard]] Json deviceJson() const;
+    [[nodiscard]] Json sourceJson(std::size_t index) const;
+    [[nodiscard]] Json flowJson(std::size_t index) const;
+    [[nodiscard]] Json senderJson(std::size_t index) const;
+    [[nodiscard]] Json receiverJson(std::size_t index) const;
+    [[nodiscard]] std::vector<Resource> resources() const;
+    [[nodiscard]] Json tagsJson() const;
+    void answer(HttpRequest const& req, std::string const& method, HttpResponse& res);
+    void answerNode(std::string const& method, std::vector<std::string> const& path, HttpResponse& res) const;
+    void answerConnection(HttpRequest const& req, std::string const& method, std::vector<std::string> const& path, HttpResponse& res);
+    [[nodiscard]] Port* findPort(bool sender, std::string const& id, std::size_t& index);
+    // A PATCH on /staged: the status code, and the answer or the error text.
+    int patch(std::size_t index, bool sender, Json const& body, Json& answer, std::string& error);
+    void activate(std::size_t index, bool sender, std::string const& mode, std::int64_t at);
+    void activationLoop();
     void registryLoop();
     void waitRegistry();
-    bool postRegistry(std::string const& body) const;
-    void deregister() const;
+    [[nodiscard]] int registration(std::string const& method, std::string const& path, std::string const& body = {}) const;
     void loadRoutes();
     void persistRoutesUnlocked() const;
     void publishRoutesUnlocked();
     [[nodiscard]] std::string origin() const;
     [[nodiscard]] std::string deviceLabel() const;
-    [[nodiscard]] std::string controlsJson() const;
-    [[nodiscard]] std::string tagsJson() const;
 
     Config config_;
     std::string nodeId_;
     std::string deviceId_;
+    std::string startVersion_; // of the resources that never change
+    std::int64_t lastVersion_ = 0;
     std::vector<Channel> channels_;
     mutable std::mutex mu_;
     // The active routes as the media threads read them, under their own lock: mu_ is held while a
@@ -103,6 +134,8 @@ private:
     mutable std::mutex routesMu_;
     std::vector<NmosRoute> routes_;
     std::thread registry_;
+    std::thread activations_; // scheduled activations
+    std::condition_variable scheduled_;
     std::atomic<bool> stop_{false};
     std::atomic<bool> registered_{false};
     std::atomic<bool> everRegistered_{false};
