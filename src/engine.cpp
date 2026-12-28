@@ -384,7 +384,8 @@ struct Engine::Impl
         };
         // The picture for output grain `index` of an invalid source grain: the last valid output picture
         // (a missing grain's payload is whatever the source's ring held a turn ago), black before the
-        // first one and once the source has sent only invalid grains for CC_HOLD_MAX_S.
+        // first one and once the source has sent only invalid grains for CC_HOLD_MAX_S. Returns the
+        // output grain's flags: a repeated picture is valid, as in a hold, black is flagged invalid.
         auto writeInvalid = [&](std::uint8_t* payload, std::size_t size) {
             if (held.empty()) captureHeld();
             bool const none = held.empty();
@@ -397,6 +398,7 @@ struct Engine::Impl
             }
             auto const& grain = held.at(index);
             std::memcpy(payload, grain.data.data(), std::min(grain.data.size(), size));
+            return grain.flags;
         };
         // Before output grain `next`: fill a gap after the last output grain with that grain's picture
         // (the output fell behind, a source grain was skipped, or the output resumes past the held
@@ -880,16 +882,17 @@ struct Engine::Impl
                 }
                 ProcessStats stats;
                 bool invalid = (grain.flags & MXL_GRAIN_FLAG_INVALID) != 0;
+                auto flags = grain.flags;
                 if (invalid)
                 {
-                    writeInvalid(outPayload, outInfo.grainSize);
+                    flags = writeInvalid(outPayload, outInfo.grainSize);
                 }
                 else if (input && outPayload)
                 {
                     processV210(input, outPayload, current.width, geo.lines, lineBytes, lineBytes, row0, row1, matrix, &stats);
                 }
                 outInfo.index = index;
-                outInfo.flags = grain.flags;
+                outInfo.flags = flags;
                 std::uint16_t lines = invalid ? outInfo.totalSlices : static_cast<std::uint16_t>(std::min(geo.lines, row1));
                 if (lines > outInfo.totalSlices) lines = outInfo.totalSlices;
                 outInfo.validSlices = lines;
