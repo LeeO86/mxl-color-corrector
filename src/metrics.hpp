@@ -51,6 +51,8 @@ struct ChannelStats
     std::uint64_t settingsChanges = 0;
     std::uint64_t flowReopens = 0;
     std::uint64_t unsupportedGrains = 0;
+    std::uint64_t flaggedGrains = 0; // source grains the writer flagged invalid
+    std::uint64_t missingGrains = 0; // source grains never written or never finished
     double clippedRatio = 0;
     std::string sourceLabel;
     std::string domainId;
@@ -82,6 +84,7 @@ public:
     void addSettingsChange(int channel);
     void addFlowReopen(int channel);
     void addUnsupported(int channel);
+    void addInvalid(int channel, bool missing);
     void setPreview(int channel, std::vector<std::uint8_t> input, std::vector<std::uint8_t> output);
 
     [[nodiscard]] ChannelStats snapshot(int channel) const;

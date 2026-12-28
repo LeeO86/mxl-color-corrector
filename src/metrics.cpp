@@ -174,6 +174,14 @@ void RuntimeBoard::addUnsupported(int channel)
     channels_[static_cast<std::size_t>(channel - 1)].unsupportedGrains += 1;
 }
 
+void RuntimeBoard::addInvalid(int channel, bool missing)
+{
+    std::lock_guard lock(mu_);
+    if (channel < 1 || channel > static_cast<int>(channels_.size())) return;
+    auto& row = channels_[static_cast<std::size_t>(channel - 1)];
+    (missing ? row.missingGrains : row.flaggedGrains) += 1;
+}
+
 void RuntimeBoard::setPreview(int channel, std::vector<std::uint8_t> input, std::vector<std::uint8_t> output)
 {
     std::lock_guard lock(mu_);
@@ -215,6 +223,8 @@ std::string RuntimeBoard::render(double processCpuSeconds) const
            "# TYPE mxl_color_corrector_flow_reopens_total counter\n";
     out += "# HELP mxl_color_corrector_unsupported_grains_total Source grains skipped because their size, slice count or grain rate does not match the flow's "
            "declared format (or output grains that do not)\n# TYPE mxl_color_corrector_unsupported_grains_total counter\n";
+    out += "# HELP mxl_color_corrector_invalid_grains_total Source grains without a picture: flagged invalid by the writer, or missing (never written or never "
+           "finished)\n# TYPE mxl_color_corrector_invalid_grains_total counter\n";
     out += "# HELP mxl_color_corrector_process_cpu_seconds_total Process CPU time\n# TYPE mxl_color_corrector_process_cpu_seconds_total counter\n";
     char const* states[] = {"waiting", "running", "whole_grain", "holding", "no_signal", "unsupported"};
     char const* reasons[] = {"none", "interlaced", "no_slice_commits", "slice_layout"};
@@ -244,6 +254,8 @@ std::string RuntimeBoard::render(double processCpuSeconds) const
         out += "mxl_color_corrector_settings_changes_total{channel=\"" + ch + "\"} " + std::to_string(row.settingsChanges) + "\n";
         out += "mxl_color_corrector_flow_reopens_total{channel=\"" + ch + "\"} " + std::to_string(row.flowReopens) + "\n";
         out += "mxl_color_corrector_unsupported_grains_total{channel=\"" + ch + "\"} " + std::to_string(row.unsupportedGrains) + "\n";
+        out += "mxl_color_corrector_invalid_grains_total{channel=\"" + ch + "\",cause=\"flagged\"} " + std::to_string(row.flaggedGrains) + "\n";
+        out += "mxl_color_corrector_invalid_grains_total{channel=\"" + ch + "\",cause=\"missing\"} " + std::to_string(row.missingGrains) + "\n";
         auto labels = "channel=\"" + ch + "\"";
         row.latency.write(out, "mxl_color_corrector_added_latency_seconds", labels, "Input slice visible to output slice commit");
         row.processing.write(out, "mxl_color_corrector_processing_seconds", labels, "Colour processing time per grain");

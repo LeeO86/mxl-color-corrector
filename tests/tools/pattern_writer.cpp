@@ -70,6 +70,13 @@ int main(int argc, char** argv)
     // run the other way (black first), so a reader can tell the fields apart.
     auto interlace = arg(argc, argv, "--interlace", "progressive");
     bool const interlaced = interlace == "interlaced_tff" || interlace == "interlaced_bff";
+    // What each grain is, repeated from the first: V valid; I flagged invalid, its payload untouched;
+    // M not written (MXL marks it invalid with 0 slices when the next grain is opened). A gateway that
+    // loses packets writes such a flow.
+    auto const grains = arg(argc, argv, "--grains", "V");
+    // 1: the first luma sample of a grain is 64 + index % 800, so a reader can tell which grain it sees.
+    bool const stamp = argInt(argc, argv, "--stamp", 0) != 0;
+    if (grains.empty() || grains.find_first_not_of("VIM") != std::string::npos) return 2;
     if (width % 2 || width < 2 || height < 1 || sliceLines < 1 || (interlaced && height % 2)) return 2;
 
     std::filesystem::create_directories(domain);
@@ -140,11 +147,18 @@ int main(int argc, char** argv)
     int const grainLines = interlaced ? height / 2 : height;
     auto index = mxlGetCurrentIndex(&edit) - static_cast<std::uint64_t>(std::max(lagGrains, 0));
     auto const until = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+    std::size_t count = 0;
     std::cerr << "{\"flow\":\"" << flowId << "\",\"domain\":\"" << domainId << "\",\"index\":" << index << "}\n";
     while (std::chrono::steady_clock::now() < until)
     {
         while (paced && mxlGetCurrentIndex(&edit) < index + static_cast<std::uint64_t>(std::max(lagGrains, 0)) && std::chrono::steady_clock::now() < until)
             ::usleep(1000);
+        char const kind = grains[count++ % grains.size()];
+        if (kind == 'M')
+        {
+            ++index;
+            continue;
+        }
         mxlGrainInfo info{};
         std::uint8_t* payload = nullptr;
         if (mxlFlowWriterOpenGrain(writer, index, &info, &payload) != MXL_STATUS_OK || payload == nullptr) break;
@@ -153,6 +167,14 @@ int main(int argc, char** argv)
             std::cerr << "grain of " << info.grainSize << " bytes is smaller than " << grainLines << " lines\n";
             mxlFlowWriterCancelGrain(writer);
             break;
+        }
+        if (kind == 'I')
+        {
+            info.index = index++;
+            info.flags = MXL_GRAIN_FLAG_INVALID;
+            info.validSlices = info.totalSlices;
+            if (mxlFlowWriterCommitGrain(writer, &info) != MXL_STATUS_OK) break;
+            continue;
         }
         // The frame rows of this grain: all of them, or one field's.
         int const parity = !interlaced ? 0 : ((index % 2 == 0) == (interlace == "interlaced_tff") ? 0 : 1);
@@ -165,6 +187,14 @@ int main(int argc, char** argv)
             {
                 std::memcpy(payload + static_cast<std::size_t>(line) * static_cast<std::size_t>(stride),
                     frame.data() + static_cast<std::size_t>(line * rowStep + parity) * static_cast<std::size_t>(stride), static_cast<std::size_t>(stride));
+            }
+            if (stamp && written == 0)
+            {
+                // v210: the first luma sample is bits 10-19 of the first word.
+                std::uint32_t word = 0;
+                std::memcpy(&word, payload, sizeof(word));
+                word = (word & ~(0x3ffu << 10)) | (static_cast<std::uint32_t>(64 + index % 800) << 10);
+                std::memcpy(payload, &word, sizeof(word));
             }
             written += n;
             info.index = index;

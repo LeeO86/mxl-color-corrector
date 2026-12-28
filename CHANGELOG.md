@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **A request with very deep JSON could end the process.** This was possible on the web port and on the NMOS port. JSON nested more than 64 levels deep is now refused with 400.
+- **An invalid or missing source grain no longer puts an old picture on the output.** When a source skips a grain (a gateway with packet loss), MXL marks it invalid but leaves the picture that was in that place of the ring before. The corrector copied that picture to the output, uncorrected and with all slices marked valid: up to a whole ring old (20 grains in the test). Readers that do not look at the invalid flag showed the picture jumping back. Now such an output grain shows the last valid corrected picture. It is still flagged invalid, as before.
+- **The hold works after an invalid grain.** When a source stopped and its last grain was invalid, the held output was flagged invalid from the start, so readers saw no signal at once instead of the held picture for `CC_HOLD_MAX_S`. The same happened when a gap in the output was filled. Both now repeat the last valid picture.
+- A source that sends only invalid grains for `CC_HOLD_MAX_S` now gives black and the state `no_signal`. The state stayed `running` before. When the source was gone before, the time counts from the loss.
+
+### Added
+
+- Metric `mxl_color_corrector_invalid_grains_total{channel,cause}`: source grains without a picture, `flagged` by the writer or `missing`. The status shows the sum as `invalid_grains`. They were not counted before.
+- Test `tests/integration/invalid_source.py`; `mxl-cc-pattern` has `--grains` and `--stamp`, `mxl-cc-sample` has `--follow`.
+
 ## 1.2.5
 
 - **Neutral controls with clipping on no longer take the slow path.** With neutral controls (the default) and `clip` `legal` or `extended`, or with `rgb_clip` on, each line ran on the scalar code. That code first checks every sample of the line. When all are in range it copies the line; when even one sample is out of range (super-white, sub-black) it corrects the whole line sample by sample. So the cost depended on the picture: one 1080p frame took 6.6 ms when it was legal and 21.7 ms when each line had one out-of-range sample (one thread, AVX2 level). On test-all a 1080p50 channel at default settings took 17–20 ms per frame. Now these lines run the SIMD code like any other setting: 1.7 ms in both cases. The output is the same bytes, clip statistics included (the levels are bit-exact with the scalar code; new unit test for neutral controls in every clip mode, with and without `rgb_clip`). Bypass, and neutral controls with `clip` `off`, are still a plain copy of the line (0.6 ms).
