@@ -51,7 +51,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div ref="root" class="widget-root">
+  <div ref="root" class="widget-root" :class="{ lost: ch && live.error }">
     <template v-if="ch">
       <div class="widget-head">
         <span class="name">{{ ch.label }}</span>
@@ -65,6 +65,7 @@ onUnmounted(() => {
       <ChannelActions v-else :channel="ch" grid />
     </template>
     <div v-else class="empty">{{ live.error || `Waiting for channel ${n}…` }}</div>
-    <div v-if="live.actionError" class="widget-error" title="Dismiss" @click="live.actionError = ''">{{ live.actionError }}</div>
+    <div v-if="ch && live.error" class="widget-error">Connection lost, reconnecting…</div>
+    <div v-else-if="live.actionError" class="widget-error" title="Dismiss" @click="live.actionError = ''">{{ live.actionError }}</div>
   </div>
 </template>

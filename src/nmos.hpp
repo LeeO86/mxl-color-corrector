@@ -51,6 +51,7 @@ public:
     [[nodiscard]] std::string nodeId() const { return nodeId_; }
     [[nodiscard]] std::string deviceId() const { return deviceId_; }
     [[nodiscard]] bool registered() const { return registered_.load(); }
+    [[nodiscard]] bool hasRegistry() const { return !config_.nmosRegistryAddress.empty(); }
     [[nodiscard]] bool ready() const;
     [[nodiscard]] Json exportRoutes() const;
     bool importRoutes(Json const& routes, std::string& error);
@@ -80,6 +81,7 @@ private:
     [[nodiscard]] std::string connectionJson(bool sender, Channel const& channel, Leg const& leg, std::string const& version, bool staged) const;
     void activate(Channel& channel);
     void registryLoop();
+    void waitRegistry();
     bool postRegistry(std::string const& body) const;
     void deregister() const;
     void loadRoutes();
@@ -102,6 +104,8 @@ private:
     std::thread registry_;
     std::atomic<bool> stop_{false};
     std::atomic<bool> registered_{false};
+    std::atomic<bool> everRegistered_{false};
+    std::atomic<bool> changed_{false}; // a route or output format the registry does not have yet
 };
 
 } // namespace cc

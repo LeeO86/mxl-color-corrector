@@ -1,5 +1,6 @@
 #include "nmos.hpp"
 
+#include "util/atomic_file.hpp"
 #include "util/log.hpp"
 #include "util/uuid.hpp"
 
@@ -140,7 +141,8 @@ NmosNode::NmosNode(Config config)
 bool NmosNode::ready() const
 {
     if (config_.nmosRegistryAddress.empty()) return true;
-    return registered_.load();
+    // Registered once since the start: a registry lost later does not take the function out of service.
+    return everRegistered_.load();
 }
 
 std::string NmosNode::origin() const
@@ -242,6 +244,7 @@ void NmosNode::setOutput(int channel, OutputFormat format)
     auto& slot = channels_[static_cast<std::size_t>(channel - 1)];
     slot.format = std::move(format);
     slot.flowId = slot.format.flowId;
+    changed_ = true;
 }
 
 OutputFormat NmosNode::output(int channel) const
@@ -255,6 +258,7 @@ void NmosNode::activate(Channel& channel)
 {
     channel.active = channel.staged;
     publishRoutesUnlocked();
+    changed_ = true;
     persistRoutesUnlocked();
 }
 
@@ -415,14 +419,7 @@ void NmosNode::persistRoutesUnlocked() const
         item["sender_id"] = leg.senderId.empty() ? Json::nul() : Json::str(leg.senderId);
         list.push(std::move(item));
     }
-    auto path = fs::path(config_.stateDir) / "routes.json";
-    auto tmp = path;
-    tmp += ".tmp";
-    std::ofstream out(tmp);
-    if (!out) return;
-    out << list.dump();
-    out.close();
-    fs::rename(tmp, path, ec);
+    if (auto const error = writeFileAtomic(config_.stateDir + "/routes.json", list.dump()); !error.empty()) logWarn(error);
 }
 
 Json NmosNode::exportRoutes() const
@@ -511,6 +508,7 @@ bool NmosNode::importRoutes(Json const& routes, std::string& error)
         channels_[i].active = legs[i];
     }
     publishRoutesUnlocked();
+    changed_ = true;
     persistRoutesUnlocked();
     return true;
 }
@@ -530,6 +528,7 @@ void NmosNode::registryLoop()
         std::vector<std::string> resources;
         {
             std::lock_guard lock(mu_);
+            changed_ = false;
             auto v = version();
             auto href = origin();
             auto tags = tagsJson();
@@ -578,8 +577,17 @@ void NmosNode::registryLoop()
                      "\"node_id\":\"" +
                      nodeId_ + "\",\"senders\":" + senders + ",\"receivers\":" + receivers + ",\"controls\":" + controlsJson() + ",\"tags\":" + tags + "}}";
         }
+        // Each request to a registry that does not answer waits seconds: give up at the first one, and at
+        // a stop, so the shutdown keeps its time.
         bool ok = postRegistry(node) && postRegistry(device);
-        for (auto const& resource : resources) ok = postRegistry(resource) && ok;
+        if (!ok || stop_)
+        {
+            registered_ = false;
+            waitRegistry();
+            continue;
+        }
+        for (auto const& resource : resources) ok = !stop_ && postRegistry(resource) && ok;
+        if (stop_) break;
         auto health = httpExchange(config_.nmosRegistryAddress, config_.nmosRegistryPort, "POST", "/x-nmos/registration/v1.3/health/nodes/" + nodeId_, "");
         ok = ok && (health.find(" 200 ") != std::string::npos || health.find(" 204 ") != std::string::npos);
         auto const queryHost = config_.nmosQueryAddress.empty() ? config_.nmosRegistryAddress : config_.nmosQueryAddress;
@@ -588,9 +596,16 @@ void NmosNode::registryLoop()
         {
             std::lock_guard lock(mu_);
             registered_ = ok;
+            if (ok) everRegistered_ = true;
         }
-        for (int i = 0; i < 50 && !stop_; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        waitRegistry();
     }
+}
+
+// Until the next update of the registry: 5 s, or at once when a route or an output format changed.
+void NmosNode::waitRegistry()
+{
+    for (int i = 0; i < 50 && !stop_ && !changed_; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
 }
 
 void NmosNode::handle(HttpRequest const& req, HttpResponse& res)
@@ -787,12 +802,13 @@ void NmosNode::handle(HttpRequest const& req, HttpResponse& res)
                     res.body = "{\"error\":\"invalid json\"}";
                     return;
                 }
-                bool master = channel->staged.master;
-                if (readBool(body.find("master_enable"), master)) channel->staged.master = master;
+                // A PATCH that is refused leaves the staged parameters as they were.
+                Leg staged = channel->staged;
+                readBool(body.find("master_enable"), staged.master);
                 if (auto const* sender = body.find("sender_id"))
                 {
-                    channel->staged.senderId = sender->isNull() ? std::string() : sender->text();
-                    if (!channel->staged.senderId.empty() && !isUuid(channel->staged.senderId))
+                    staged.senderId = sender->isNull() ? std::string() : sender->text();
+                    if (!staged.senderId.empty() && !isUuid(staged.senderId))
                     {
                         res.status = 400;
                         res.body = "{\"error\":\"sender_id must be a UUID\"}";
@@ -804,8 +820,8 @@ void NmosNode::handle(HttpRequest const& req, HttpResponse& res)
                     auto const& leg = params->a[0];
                     if (auto const* domain = leg.find("mxl_domain_id"))
                     {
-                        channel->staged.domainId = domain->isNull() ? std::string() : domain->text();
-                        if (!channel->staged.domainId.empty() && !isUuid(channel->staged.domainId))
+                        staged.domainId = domain->isNull() ? std::string() : domain->text();
+                        if (!staged.domainId.empty() && !isUuid(staged.domainId))
                         {
                             res.status = 400;
                             res.body = "{\"error\":\"mxl_domain_id must be a UUID\"}";
@@ -814,8 +830,8 @@ void NmosNode::handle(HttpRequest const& req, HttpResponse& res)
                     }
                     if (auto const* flow = leg.find("mxl_flow_id"))
                     {
-                        channel->staged.flowId = flow->isNull() ? std::string() : flow->text();
-                        if (!channel->staged.flowId.empty() && !isUuid(channel->staged.flowId))
+                        staged.flowId = flow->isNull() ? std::string() : flow->text();
+                        if (!staged.flowId.empty() && !isUuid(staged.flowId))
                         {
                             res.status = 400;
                             res.body = "{\"error\":\"mxl_flow_id must be a UUID\"}";
@@ -826,8 +842,16 @@ void NmosNode::handle(HttpRequest const& req, HttpResponse& res)
                 bool immediate = false;
                 if (auto const* activation = body.find("activation"); activation && activation->isObject())
                 {
-                    if (auto const* mode = activation->find("mode"); mode && mode->text() == "activate_immediate") immediate = true;
+                    auto const* mode = activation->find("mode");
+                    immediate = mode && mode->text() == "activate_immediate";
+                    if (mode && !mode->isNull() && !immediate)
+                    {
+                        res.status = 400;
+                        res.body = "{\"error\":\"only activate_immediate is supported\"}";
+                        return;
+                    }
                 }
+                channel->staged = staged;
                 if (immediate) activate(*channel);
                 logInfo("nmos receiver " + channel->receiverId + (immediate ? " activated" : " staged"));
             }

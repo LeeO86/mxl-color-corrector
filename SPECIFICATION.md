@@ -4,7 +4,7 @@ Status: Draft v0.1 (for implementation by Claude Code or Cursor in a new, empty 
 Repository: `LeeO86/mxl-color-corrector` (name can still change)
 Aligns with: `LeeO86/mxl-decklink`, `LeeO86/mxl-st2110-gateway`, `LeeO86/mxl-fabrics-agent`,
 `LeeO86/mxl-multiviewer`, `LeeO86/mxl-webrtc-monitor`, `LeeO86/mxl-test-player`,
-the (private) platform repository
+and the platform that runs them
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in RFC 2119.
 
@@ -211,7 +211,9 @@ reader still holds the old file; its head stands, and a read past it returns
   flow that is back is complete. The slower retries are left for a flow that is there but does
   not open. A route to a flow that is not there yet is opened in the same way, as soon as the
   flow shows up in a known domain. Any other failed read re-opens the source the same way
-  (`mxl_reader_error`, `reason=read_error`).
+  (`mxl_reader_error`, `reason=read_error`). A data file copied by another tool opens, but MXL
+  calls it invalid at every read; the same files are opened again only 2 s after the last
+  re-open, and changed files at once.
 - **Stall.** A writer that stops without deleting its flow (killed, flow directory left) leaves
   a valid flow that is no longer written. After no write (slice commits count) for ten grain
   periods, at least 250 ms, the channel holds (`mxl_source_stalled`). A writer that pauses
@@ -257,7 +259,8 @@ reader still holds the old file; its head stands, and a read past it returns
   hold limit still counts during the wait. A source further behind (a writer indexing by UTC
   is 37 s behind TAI) would never catch up while the output keeps its timing. The output flow
   is then made again in the source's timing (`mxl_output_recreated` with `lag_grains`, same
-  flow id), and readers re-open it as a re-created flow. Grains of a late writer that the held
+  flow id), and readers re-open it as a re-created flow. This needs a write seen since the open;
+  old files that nobody writes are held over. Grains of a late writer that the held
   ones already cover are skipped. A grain
   that is still too early while the head is past it (left unfinished, or never written: a
   re-created flow starts at its own head, and whole-grain mode reads one grain behind it)
@@ -422,7 +425,7 @@ Env > JSON file (`CC_CONFIG_FILE`) > defaults; invalid configuration exits 78.
 | `CC_CONFIG_FILE` | unset |
 | `HOST_ID` | hostname; label alias, and address alias only when it is an IP literal |
 
-`/readyz` is 200 when the process is serving and, if `NMOS_REGISTRY_ADDRESS` is set, the node is visible on the Query API. `/livez` is process liveness. SIGTERM deregisters the node, releases MXL readers and writers, removes the output domain when `MXL_CLEANUP_ON_EXIT=true`, and exits 143. `GET/POST /api/v1/config/export` and `/import` round-trip channels, presets and IS-05 routes. There are no secrets in this function.
+`/readyz` is 200 when the process is serving and, if `NMOS_REGISTRY_ADDRESS` is set, the node was visible on the Query API at least once since the start. The JSON body and the metric `nmos_registered` show a registry that is lost later. `/livez` is process liveness. SIGTERM deregisters the node, releases MXL readers and writers, removes the output domain when `MXL_CLEANUP_ON_EXIT=true` and no other process writes a flow in it, and exits 143. `GET/POST /api/v1/config/export` and `/import` round-trip channels, presets and IS-05 routes. There are no secrets in this function.
 
 ---
 
@@ -436,6 +439,7 @@ output slice commit), `processing_seconds` (histogram per grain),
 same id, §5.3; 1.2.1); `channel_state` has the states `holding` and `no_signal` (1.2.1) and
 `unsupported` (1.2.3); `unsupported_grains_total` (grains skipped because they do not match the
 flow's format, §5.4; 1.2.3); `invalid_grains_total` (label `cause`: `flagged` or `missing`, §5.3);
+`build_info` (labels `version`, `mxl_revision`), `timing_trusted`, `nmos_registered` (only with a registry);
 process CPU. Grafana dashboard in `deploy/grafana/`.
 
 ---
@@ -498,7 +502,7 @@ process CPU. Grafana dashboard in `deploy/grafana/`.
 Pod network; MXL root `hostPath`; uid 1000; no GPU; `/config` volume; CPU requests
 per channel from the measured performance. Compose demo (registry, mxl-test-player
 with bars, the corrector, mxl-webrtc-monitor showing input and output) and a
-Kubernetes Deployment that `mxl-poc-platform` can vendor. CI and tags as the
+Kubernetes Deployment that a platform can vendor. CI and tags as the
 siblings (`ghcr.io/leeo86/mxl-color-corrector`), label `io.dmf.mxl.revision`.
 Exit codes 0, 75, 78, 143.
 

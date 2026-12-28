@@ -62,6 +62,8 @@ bool isBt709(std::string const& colorspace)
     return text.empty() || text.find("709") != std::string::npos;
 }
 
+constexpr char kDomainLabel[] = "MXL Color Corrector";
+
 // This function's own output domain, and the domain scan. Sources are read on an MXL instance of
 // each channel's own (SourceReader).
 class DomainCache
@@ -83,8 +85,6 @@ public:
         idMismatch = false;
         std::lock_guard lock(mu_);
         if (auto it = open_.find(dir); it != open_.end()) return it->second;
-        std::error_code ec;
-        std::filesystem::create_directories(dir, ec);
         auto def = std::filesystem::path(dir) / "domain_def.json";
         if (std::filesystem::exists(def))
         {
@@ -104,23 +104,22 @@ public:
                 return nullptr;
             }
         }
-        else
-        {
-            std::ofstream out(def);
-            // BCP-007-03 requires id, label, description and tags.
-            out << "{\"id\":\"" << id << "\",\"label\":\"" << label << "\",\"description\":\"Output domain of mxl-color-corrector\",\"tags\":{}}\n";
-        }
-        auto options = std::filesystem::path(dir) / "options.json";
-        if (!std::filesystem::exists(options))
-        {
-            std::ofstream out(options);
-            out << "{\"urn:x-mxl:option:history_duration/v1.0\": " << historyNs << "}\n";
-        }
+        writeFiles(dir, id, label, historyNs);
         auto* instance = mxlCreateInstance(dir.c_str(), nullptr);
         if (instance == nullptr) return nullptr;
         mxlGarbageCollectFlows(instance);
         open_[dir] = instance;
         return instance;
+    }
+
+    // Makes the domain's directory and files again when someone removed them (a flow in a domain
+    // without domain_def.json is not found).
+    void restoreOwn(std::string const& dir, std::string const& id, std::string const& label, std::uint64_t historyNs)
+    {
+        std::lock_guard lock(mu_);
+        if (std::filesystem::exists(std::filesystem::path(dir) / "domain_def.json")) return;
+        logWarn("output_domain_lost path=" + dir + ", made again");
+        writeFiles(dir, id, label, historyNs);
     }
 
     void closeAll()
@@ -133,31 +132,26 @@ public:
         open_.clear();
     }
 
-    std::map<std::string, std::string> scan(std::string const& root) const
+private:
+    static void writeFiles(std::string const& dir, std::string const& id, std::string const& label, std::uint64_t historyNs)
     {
-        std::map<std::string, std::string> found;
-        auto consider = [&](std::filesystem::path const& dir) {
-            auto text = readFile(dir / "domain_def.json");
-            if (text.empty()) return;
-            try
-            {
-                auto doc = parseJson(text);
-                if (auto const* id = doc.find("id"); id && isUuid(id->text())) found[id->text()] = dir.string();
-            }
-            catch (JsonError const&)
-            {
-            }
-        };
         std::error_code ec;
-        consider(root);
-        for (auto const& entry : std::filesystem::directory_iterator(root, ec))
+        std::filesystem::create_directories(dir, ec);
+        auto def = std::filesystem::path(dir) / "domain_def.json";
+        if (!std::filesystem::exists(def))
         {
-            if (entry.is_directory()) consider(entry.path());
+            std::ofstream out(def);
+            // BCP-007-03 requires id, label, description and tags.
+            out << "{\"id\":\"" << id << "\",\"label\":\"" << label << "\",\"description\":\"Output domain of mxl-color-corrector\",\"tags\":{}}\n";
         }
-        return found;
+        auto options = std::filesystem::path(dir) / "options.json";
+        if (!std::filesystem::exists(options))
+        {
+            std::ofstream out(options);
+            out << "{\"urn:x-mxl:option:history_duration/v1.0\": " << historyNs << "}\n";
+        }
     }
 
-private:
     std::mutex mu_;
     std::map<std::string, mxlInstance> open_;
 };
@@ -194,7 +188,7 @@ struct Engine::Impl
     void ensureOutput()
     {
         bool mismatch = false;
-        output = domains.openOwn(config.outputDomainDir, config.outputDomainId, "MXL Color Corrector", config.historyDurationNs, mismatch);
+        output = domains.openOwn(config.outputDomainDir, config.outputDomainId, kDomainLabel, config.historyDurationNs, mismatch);
         if (mismatch)
         {
             throw std::runtime_error("domain_def.json id does not match MXL_OUTPUT_DOMAIN_ID");
@@ -256,6 +250,10 @@ struct Engine::Impl
         std::string watchDir;      // the source domain's directory (scanned, or the last known)
         FlowFiles watchFiles;      // the flow's files at the last failed attempt
         double watchDue = 0;
+        // The files of the last re-open, and when it was: MXL calls a copied data file invalid at
+        // every read, so the same files are opened again only every 2 s.
+        FlowFiles reopenFiles;
+        double reopenedAt = 0;
         std::uint64_t lastOut = MXL_UNDEFINED_INDEX; // last whole output grain committed
         bool holding = false;
         hold::HeldPicture held;      // the last output grain, or of an interlaced flow the last field of each parity
@@ -272,7 +270,9 @@ struct Engine::Impl
         // behind) is held too, until it writes again or a new writer replaces the flow.
         std::uint64_t lastWrite = 0;
         double writeSeenAt = 0;
+        bool written = false; // a write since the open: files that nobody writes show none
         bool stallHold = false;
+        double lookDue = 0; // next look for the flow in another directory
         // A source that is written, but only with invalid grains: since when, and whether the output
         // has turned black for it (CC_HOLD_MAX_S, as for a hold).
         double validAt = 0;
@@ -469,7 +469,15 @@ struct Engine::Impl
             phaseWait = false;
             if (reopen.active()) return;
             auto const now = monoNow();
-            reopen.start(now);
+            auto const files = flowFiles(sourceDir, route.substr(route.find('/') + 1));
+            bool const again = reason != "flow_moved" && files.present() && files == reopenFiles && now - reopenedAt < 2.0;
+            reopen.start(now, again ? reopenedAt + 2.0 - now : 0.0);
+            if (again)
+            {
+                watchDir = sourceDir;
+                watchFiles = files;
+                watchDue = now + 0.02;
+            }
             if (!resumePending)
             {
                 lostAt = now;
@@ -521,13 +529,13 @@ struct Engine::Impl
                         continue;
                     }
                 }
-                auto map = domains.scan(config.scanPath);
-                auto it = map.find(route.domainId);
-                auto opened = it == map.end() ? SourceReader::Open::DomainMissing : source.open(it->second, route.flowId);
+                auto const foundDir = findDomain(config.scanPath, route.domainId, route.flowId, sourceDir);
+                auto const files = flowFiles(foundDir, route.flowId);
+                auto opened = foundDir.empty() ? SourceReader::Open::DomainMissing : source.open(foundDir, route.flowId);
                 VideoFormat format;
                 if (opened == SourceReader::Open::Ok)
                 {
-                    auto const domainDir = std::filesystem::path(it->second);
+                    auto const domainDir = std::filesystem::path(foundDir);
                     auto text = readFile(domainDir / (route.flowId + ".mxl-flow") / "flow_def.json");
                     if (text.empty()) text = readFile(domainDir / route.flowId / "flow_def.json");
                     if (text.empty())
@@ -555,13 +563,13 @@ struct Engine::Impl
                             logInfo("mxl_flow_reopen_failed channel=" + ch + " source=" + key + " reason=" + why + ", retrying at 100, 200, 500 ms, then every 1 s");
                         }
                         reopen.failed(now);
-                        watchFrom(it != map.end() ? it->second : sourceDir, route.flowId, now);
+                        watchFrom(!foundDir.empty() ? foundDir : sourceDir, route.flowId, now);
                         emitHeld();
                         continue;
                     }
                     // Not routed to a flow before (or a writer failure): back off, but open a flow
                     // of a known domain as soon as it shows up.
-                    watchFrom(it != map.end() ? it->second : sourceDir, route.flowId, now);
+                    watchFrom(!foundDir.empty() ? foundDir : sourceDir, route.flowId, now);
                     auto const until = now + backoffMs / 1000.0;
                     while (!stop.load() && monoNow() < until && !flowBack(route.flowId, monoNow()))
                     {
@@ -573,19 +581,22 @@ struct Engine::Impl
                     continue;
                 }
                 reader = source.reader();
-                sourceDir = it->second;
+                sourceDir = foundDir;
                 watchDir.clear();
                 if (reopen.active())
                 {
                     logInfo("mxl_flow_reopened channel=" + ch + " source=" + key + " attempts=" + std::to_string(reopen.attempts() + 1) +
                             " after_ms=" + std::to_string(static_cast<long>((now - lostAt) * 1000.0)));
                     runtime.addFlowReopen(channel);
+                    reopenFiles = files;
+                    reopenedAt = now;
                     reopen.reset();
                 }
                 lastHead = MXL_UNDEFINED_INDEX;
                 headSeenAt = now;
                 probeDue = 0;
                 lastWrite = 0;
+                written = false;
                 writeSeenAt = now;
                 // While a picture is held, its age counts on: CC_HOLD_MAX_S covers the loss and the
                 // invalid grains after it.
@@ -606,6 +617,7 @@ struct Engine::Impl
                     auto json = flowJson(flowId, label, "CC " + ch + ":Video", format, sourceId, nmos.deviceId());
                     bool created = false;
                     mxlFlowConfigInfo outConfig{};
+                    domains.restoreOwn(config.outputDomainDir, config.outputDomainId, kDomainLabel, config.historyDurationNs);
                     if (mxlCreateFlowWriter(output, json.c_str(), nullptr, &writer, &outConfig, &created) != MXL_STATUS_OK || writer == nullptr)
                     {
                         logError("mxlCreateFlowWriter failed for channel " + ch);
@@ -669,6 +681,7 @@ struct Engine::Impl
                 // slow writer fills a grain.
                 if (info.runtime.lastWriteTime != lastWrite)
                 {
+                    written = lastWrite != 0;
                     lastWrite = info.runtime.lastWriteTime;
                     writeSeenAt = now;
                     if (stallHold)
@@ -699,6 +712,18 @@ struct Engine::Impl
                         resumePending = true;
                         logInfo("mxl_source_stalled channel=" + ch + " source=" + key + " no write for " +
                                 std::to_string(static_cast<long>((now - writeSeenAt) * 1000.0)) + " ms, holding last frame");
+                    }
+                }
+                // The source may have moved to another directory with the same domain id (origin and
+                // mirror) and left this one's files behind.
+                if (now - writeSeenAt > 1.0 && now >= lookDue)
+                {
+                    lookDue = now + 1.0;
+                    auto const dir = findDomain(config.scanPath, route.domainId, route.flowId, sourceDir);
+                    if (!dir.empty() && dir != sourceDir && flowLive(dir, route.flowId))
+                    {
+                        lostSource(key, "flow_moved");
+                        continue;
                     }
                 }
             }
@@ -768,7 +793,7 @@ struct Engine::Impl
                 }
                 auto const resume = hold::resumeAt(head, config.wholeGrainOffset, decision.slice, lastOut, catchUp());
                 bool const writing = monoNow() - writeSeenAt < stallAfter;
-                if (resume.action == hold::Action::Rephase && writing)
+                if (resume.action == hold::Action::Rephase && writing && written)
                 {
                     // The source runs far behind the output (a writer indexing by UTC is 37 s behind
                     // TAI) and would never catch up; the output cannot go back. Make the output flow

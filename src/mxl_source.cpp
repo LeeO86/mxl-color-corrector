@@ -1,10 +1,41 @@
 #include "mxl_source.hpp"
 
+#include "util/json.hpp"
+
+#include <mxl/time.h>
+
+#include <algorithm>
+#include <fcntl.h>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <sys/file.h>
 #include <sys/stat.h>
+#include <unistd.h>
+#include <vector>
 
 namespace cc
 {
+namespace
+{
+// The id in a directory's domain_def.json, empty when there is none.
+std::string domainIdOf(std::filesystem::path const& dir)
+{
+    std::ifstream in(dir / "domain_def.json");
+    std::string const text{std::istreambuf_iterator<char>(in), {}};
+    if (text.empty()) return {};
+    try
+    {
+        auto doc = parseJson(text);
+        auto const* id = doc.find("id");
+        return id ? id->text() : std::string();
+    }
+    catch (JsonError const&)
+    {
+        return {};
+    }
+}
+} // namespace
 
 SourceReader::~SourceReader()
 {
@@ -95,6 +126,55 @@ FlowFiles flowFiles(std::string const& domainDir, std::string const& flowId)
     return files;
 }
 
+bool flowLive(std::string const& domainDir, std::string const& flowId)
+{
+    SourceReader source;
+    mxlFlowInfo info{};
+    return source.open(domainDir, flowId) == SourceReader::Open::Ok && mxlFlowReaderGetInfo(source.reader(), &info) == MXL_STATUS_OK &&
+           info.runtime.headIndex != MXL_UNDEFINED_INDEX && mxlIndexToTimestamp(&info.config.common.grainRate, info.runtime.headIndex) + 500'000'000ull > mxlGetTime();
+}
+
+std::string findDomain(std::string const& root, std::string const& domainId, std::string const& flowId, std::string const& current)
+{
+    if (domainId.empty()) return {};
+    std::vector<std::string> found;
+    if (domainIdOf(root) == domainId) found.push_back(root);
+    std::error_code ec;
+    for (auto const& entry : std::filesystem::directory_iterator(root, ec))
+    {
+        if (entry.is_directory(ec) && domainIdOf(entry.path()) == domainId) found.push_back(entry.path().string());
+    }
+    if (found.size() < 2) return found.empty() ? std::string() : found.front();
+    auto const rank = [&](std::string const& dir) { return (flowLive(dir, flowId) ? 4 : flowFiles(dir, flowId).present() ? 2 : 0) + (dir == current ? 1 : 0); };
+    return *std::max_element(found.begin(), found.end(), [&](auto const& a, auto const& b) { return rank(a) < rank(b); });
+}
+
+bool removableDomain(std::string const& dir, std::string const& domainId)
+{
+    if (domainIdOf(dir) != domainId) return false;
+    std::error_code ec;
+    for (auto const& entry : std::filesystem::directory_iterator(dir, ec))
+    {
+        if (std::filesystem::exists(entry.path() / "domain_def.json", ec)) return false;
+    }
+    return !ec;
+}
+
+bool hasActiveWriter(std::string const& dir)
+{
+    std::error_code ec;
+    for (auto const& entry : std::filesystem::directory_iterator(dir, ec))
+    {
+        if (entry.path().extension() != ".mxl-flow") continue;
+        int const fd = ::open((entry.path() / "data").c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd < 0) continue;
+        bool const active = ::flock(fd, LOCK_EX | LOCK_NB) != 0;
+        ::close(fd);
+        if (active) return true;
+    }
+    return false;
+}
+
 double ReopenSchedule::delayAfter(int failures)
 {
     if (failures <= 1) return 0.1;
@@ -103,12 +183,12 @@ double ReopenSchedule::delayAfter(int failures)
     return 1.0;
 }
 
-void ReopenSchedule::start(double now)
+void ReopenSchedule::start(double now, double delay)
 {
     active_ = true;
     attempts_ = 0;
     started_ = now;
-    next_ = now;
+    next_ = now + delay;
 }
 
 void ReopenSchedule::reset()

@@ -40,9 +40,8 @@ void Histogram::observe(double seconds)
     ++buckets_[8];
 }
 
-void Histogram::write(std::string& out, std::string const& name, std::string const& labels, std::string const& help) const
+void Histogram::write(std::string& out, std::string const& name, std::string const& labels) const
 {
-    out += "# HELP " + name + " " + help + "\n# TYPE " + name + " histogram\n";
     std::uint64_t cumulative = 0;
     auto emit = [&](std::string const& le, std::uint64_t value) {
         out += name + "_bucket{" + labels + ",le=\"" + le + "\"} " + std::to_string(value) + "\n";
@@ -256,10 +255,18 @@ std::string RuntimeBoard::render(double processCpuSeconds) const
         out += "mxl_color_corrector_unsupported_grains_total{channel=\"" + ch + "\"} " + std::to_string(row.unsupportedGrains) + "\n";
         out += "mxl_color_corrector_invalid_grains_total{channel=\"" + ch + "\",cause=\"flagged\"} " + std::to_string(row.flaggedGrains) + "\n";
         out += "mxl_color_corrector_invalid_grains_total{channel=\"" + ch + "\",cause=\"missing\"} " + std::to_string(row.missingGrains) + "\n";
-        auto labels = "channel=\"" + ch + "\"";
-        row.latency.write(out, "mxl_color_corrector_added_latency_seconds", labels, "Input slice visible to output slice commit");
-        row.processing.write(out, "mxl_color_corrector_processing_seconds", labels, "Colour processing time per grain");
         (void)stateName;
+    }
+    out += "# HELP mxl_color_corrector_added_latency_seconds Input slice visible to output slice commit\n"
+           "# TYPE mxl_color_corrector_added_latency_seconds histogram\n";
+    for (std::size_t i = 0; i < channels_.size(); ++i)
+    {
+        channels_[i].latency.write(out, "mxl_color_corrector_added_latency_seconds", "channel=\"" + std::to_string(i + 1) + "\"");
+    }
+    out += "# HELP mxl_color_corrector_processing_seconds Colour processing time per grain\n# TYPE mxl_color_corrector_processing_seconds histogram\n";
+    for (std::size_t i = 0; i < channels_.size(); ++i)
+    {
+        channels_[i].processing.write(out, "mxl_color_corrector_processing_seconds", "channel=\"" + std::to_string(i + 1) + "\"");
     }
     std::ostringstream cpu;
     cpu.setf(std::ios::fixed);

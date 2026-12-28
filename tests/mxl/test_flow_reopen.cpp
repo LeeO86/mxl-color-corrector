@@ -7,6 +7,7 @@
 
 #include <mxl/flow.h>
 #include <mxl/mxl.h>
+#include <mxl/time.h>
 
 #include <cstdint>
 #include <cstdlib>
@@ -258,6 +259,70 @@ TEST_CASE("a domain directory removed and made again with the same id")
     CHECK(source.valid());
 }
 
+TEST_CASE("two directories with one domain id: the live flow wins, not files left behind")
+{
+    constexpr char kDomain[] = "5e0c0c0c-0000-4000-8000-0000000000d0";
+    mxlRational const rate{50, 1};
+    TempDomain domain;
+    auto const origin = domain.dir;
+    auto const mirror = domain.root / "mirror";
+    domain.dir = mirror;
+    domain.make();
+    auto const root = domain.root.string();
+    CHECK(cc::findDomain(root, "5e0c0c0c-0000-4000-8000-0000000000d1", kFlow).empty());
+    for (auto const& [live, dead] : {std::pair{origin, mirror}, std::pair{mirror, origin}})
+    {
+        std::filesystem::remove_all(origin / (std::string(kFlow) + ".mxl-flow"));
+        std::filesystem::remove_all(mirror / (std::string(kFlow) + ".mxl-flow"));
+        Writer left(dead);
+        left.write(mxlGetCurrentIndex(&rate) - 100, 1);
+        CHECK(cc::findDomain(root, kDomain, kFlow) == dead.string()); // the only one with the flow
+        CHECK_FALSE(cc::flowLive(dead.string(), kFlow));
+        Writer writer(live);
+        writer.write(mxlGetCurrentIndex(&rate), 2);
+        CHECK(cc::flowLive(live.string(), kFlow));
+        CHECK(cc::findDomain(root, kDomain, kFlow) == live.string());
+    }
+    CHECK_FALSE(cc::flowLive((domain.root / "none").string(), kFlow));
+    // Both dead (or one far behind the clock): the directory in use stays.
+    for (auto const& dir : {origin, mirror})
+    {
+        std::filesystem::remove_all(dir / (std::string(kFlow) + ".mxl-flow"));
+    }
+    Writer first(origin);
+    Writer second(mirror);
+    first.write(100, 1);
+    second.write(100, 2);
+    CHECK(cc::findDomain(root, kDomain, kFlow, origin.string()) == origin.string());
+    CHECK(cc::findDomain(root, kDomain, kFlow, mirror.string()) == mirror.string());
+}
+
+TEST_CASE("only the own domain may be removed")
+{
+    constexpr char kDomain[] = "5e0c0c0c-0000-4000-8000-0000000000d0";
+    TempDomain domain;
+    CHECK(cc::removableDomain(domain.dir.string(), kDomain));
+    CHECK_FALSE(cc::removableDomain(domain.dir.string(), "5e0c0c0c-0000-4000-8000-0000000000d1"));
+    CHECK_FALSE(cc::removableDomain(domain.root.string(), kDomain)); // no domain_def.json of its own
+    std::filesystem::create_directories(domain.dir / "other");
+    std::ofstream(domain.dir / "other" / "domain_def.json") << "{}";
+    CHECK_FALSE(cc::removableDomain(domain.dir.string(), kDomain));
+}
+
+TEST_CASE("a domain with an open writer shows as written, one with only a reader does not")
+{
+    TempDomain domain;
+    auto const dir = domain.dir.string();
+    CHECK_FALSE(cc::hasActiveWriter(dir));
+    Writer writer(domain.dir);
+    cc::SourceReader source;
+    REQUIRE(source.open(dir, kFlow) == cc::SourceReader::Open::Ok);
+    CHECK(cc::hasActiveWriter(dir));
+    // As a killed writer leaves it: the files stay, nobody has them open for writing.
+    std::filesystem::copy(domain.dir, domain.root / "dead", std::filesystem::copy_options::recursive);
+    CHECK_FALSE(cc::hasActiveWriter((domain.root / "dead").string()));
+}
+
 TEST_CASE("re-open schedule: at once, then 100, 200, 500 ms, then every second")
 {
     cc::ReopenSchedule schedule;
@@ -280,6 +345,9 @@ TEST_CASE("re-open schedule: at once, then 100, 200, 500 ms, then every second")
     schedule.reset();
     CHECK_FALSE(schedule.active());
     CHECK(schedule.attempts() == 0);
+    schedule.start(20.0, 1.5);
+    CHECK_FALSE(schedule.due(21.4));
+    CHECK(schedule.due(21.5));
 }
 
 TEST_CASE("flowFiles: a flow that is back, re-created or whose domain is made again shows as changed")

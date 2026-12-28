@@ -62,6 +62,10 @@ jobs:
         run: python3 tests/integration/invalid_source.py
         env:
           CC_BUILD: build
+      - name: two instances overlap
+        run: python3 tests/integration/overlap.py
+        env:
+          CC_BUILD: build
 
   # The AVX-512 code under Intel SDE (Software Development Emulator), because a hosted runner may have
   # no AVX-512 (EPYC 7763). SDE emulates the chip's cpuid and stops on an instruction the chip does

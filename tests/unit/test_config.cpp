@@ -106,7 +106,7 @@ TEST_CASE("state roundtrip and presets")
 TEST_CASE("platform settings and address aliases")
 {
     auto cfg = loadConfig({{"NMOS_SEED", "sport-cc"}, {"NMOS_HOST_ADDRESS", "10.8.0.4"}, {"NMOS_REGISTRY_ADDRESS", "10.1.0.5"}, {"NMOS_REGISTRY_PORT", "4000"},
-                              {"NMOS_LABEL", "sport-cc"}, {"NMOS_TAGS", "{\"urn:x-srf:production\":[\"sport-sa\"],\"urn:x-srf:function\":[\"cc1\"]}"}},
+                              {"NMOS_LABEL", "sport-cc"}, {"NMOS_TAGS", "{\"urn:x-example:production\":[\"sport-sa\"],\"urn:x-example:function\":[\"cc1\"]}"}},
         {});
     CHECK(cfg.nmosHostAddress == "10.8.0.4");
     CHECK(cfg.nmosQueryAddress == "10.1.0.5");

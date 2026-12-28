@@ -3,6 +3,7 @@
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -21,6 +22,8 @@ DOMAIN_ID = "66666666-6666-4666-8666-666666666666"
 class Registry(BaseHTTPRequestHandler):
     nodes = {}
     devices = {}
+    receivers = {}
+    down = True  # answers 503 to everything
 
     def _read(self):
         n = int(self.headers.get("Content-Length", "0") or 0)
@@ -35,6 +38,9 @@ class Registry(BaseHTTPRequestHandler):
 
     def do_POST(self):
         raw = self._read()
+        if Registry.down:
+            self._send(503)
+            return
         if self.path.startswith("/x-nmos/registration/v1.3/resource"):
             try:
                 doc = json.loads(raw.decode() or "{}")
@@ -44,6 +50,8 @@ class Registry(BaseHTTPRequestHandler):
                 Registry.nodes[doc["data"]["id"]] = doc["data"]
             if doc.get("type") == "device":
                 Registry.devices[doc["data"]["id"]] = doc["data"]
+            if doc.get("type") == "receiver":
+                Registry.receivers[doc["data"]["id"]] = doc["data"]
             self._send(201, b'{"ok":true}')
             return
         if "/health/nodes/" in self.path:
@@ -52,6 +60,9 @@ class Registry(BaseHTTPRequestHandler):
         self._send(404, b'{"error":"no"}')
 
     def do_GET(self):
+        if Registry.down:
+            self._send(503)
+            return
         prefix = "/x-nmos/query/v1.3/nodes/"
         if self.path.startswith(prefix):
             node_id = self.path[len(prefix):].strip("/")
@@ -73,6 +84,25 @@ class Registry(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         return
+
+
+def text(path, port=WEB):
+    import urllib.error
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=2) as res:
+            return res.status, res.read().decode()
+    except urllib.error.HTTPError as ex:
+        return ex.code, ex.read().decode()
+
+
+def wait_until(what, pred, seconds):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if pred():
+            return
+        time.sleep(0.05)
+    raise SystemExit(f"timed out after {seconds} s waiting for {what}")
 
 
 def http(method, path):
@@ -113,7 +143,7 @@ def main():
             "NMOS_REGISTRY_PORT": str(REG_PORT),
             "NMOS_QUERY_ADDRESS": "127.0.0.1",
             "NMOS_QUERY_PORT": str(REG_PORT),
-            "NMOS_TAGS": '{"urn:x-srf:production":["life"],"urn:x-srf:function":["cc"]}',
+            "NMOS_TAGS": '{"urn:x-example:production":["life"],"urn:x-example:function":["cc"]}',
             "SHUTDOWN_TIMEOUT_S": "10",
         }
     )
@@ -121,13 +151,14 @@ def main():
     # dials 127.0.0.1, which is the registry, not the announced host.
     proc = subprocess.Popen([os.path.join(BUILD, "mxl-color-corrector")], env=env)
     try:
-        deadline = time.time() + 20
-        while time.time() < deadline:
-            if http("GET", "/readyz") == 200:
-                break
-            time.sleep(0.1)
-        else:
-            raise SystemExit("readyz did not become 200")
+        # Never registered: not ready, with the reason. Registered once: ready.
+        wait_until("livez", lambda: http("GET", "/livez") == 200, 10)
+        time.sleep(1)
+        code, body = text("/readyz")
+        if code != 503 or json.loads(body)["status"] != "not registered":
+            raise SystemExit(f"readyz without a registration: {code} {body}")
+        Registry.down = False
+        wait_until("readyz 200", lambda: http("GET", "/readyz") == 200, 20)
         if not Registry.nodes:
             raise SystemExit("node was not registered")
         node_id = next(iter(Registry.nodes))
@@ -141,10 +172,30 @@ def main():
         want = [{"href": f"http://10.255.0.1:{NMOS}/x-nmos/connection/v1.1/", "type": "urn:x-nmos:control:sr-ctrl/v1.1"}]
         if controls != [want]:
             raise SystemExit(f"device controls {controls}, expected {want}")
+        # The registry goes away: still ready, shown in the body and in a metric. It comes back empty:
+        # registered again without a restart.
+        Registry.down = True
+        wait_until("nmos_registered false", lambda: json.loads(text("/readyz")[1])["nmos_registered"] is False, 10)
+        if text("/readyz")[0] != 200 or "mxl_color_corrector_nmos_registered 0" not in text("/metrics")[1]:
+            raise SystemExit(f"registry lost: {text('/readyz')}")
+        Registry.nodes.clear()
+        Registry.down = False
+        wait_until("the node to register again", lambda: node_id in Registry.nodes, 10)
+        # An activation is in the registry at once, not at the next 5 s update.
+        wait_until("nmos_registered true", lambda: json.loads(text("/readyz")[1])["nmos_registered"], 10)
+        receiver = json.loads(text("/api/v1/nmos")[1])["channels"][0]["receiver_id"]
+        import urllib.request
+        patch = {"master_enable": True, "activation": {"mode": "activate_immediate"},
+                 "transport_params": [{"mxl_domain_id": DOMAIN_ID, "mxl_flow_id": "22222222-2222-4222-8222-222222222222"}]}
+        urllib.request.urlopen(urllib.request.Request(
+            f"http://127.0.0.1:{NMOS}/x-nmos/connection/v1.1/single/receivers/{receiver}/staged", data=json.dumps(patch).encode(), method="PATCH"), timeout=2)
+        wait_until("the activation in the registry", lambda: Registry.receivers[receiver]["subscription"]["active"], 1)
         # A silent client and a WebSocket client that never reads must not stall /livez and /metrics.
         slow = os.path.join(os.path.dirname(os.path.abspath(__file__)), "slow_client.py")
         if subprocess.run([sys.executable, slow, str(WEB), "10", "/api/v1/events"]).returncode != 0:
             raise SystemExit("slow or silent client stalled the web server")
+        ids = lambda: re.findall(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", "".join(text(f"/x-nmos/node/v1.3/{kind}")[1] for kind in ("self", "devices", "sources", "flows", "senders", "receivers")))
+        before = ids()
         proc.send_signal(signal.SIGTERM)
         code = proc.wait(timeout=15)
         if code != 143:
@@ -153,6 +204,13 @@ def main():
             raise SystemExit("node was not deregistered")
         if os.path.exists(domain):
             raise SystemExit("output domain was not removed")
+        # The same ids after a restart.
+        proc = subprocess.Popen([os.path.join(BUILD, "mxl-color-corrector")], env=env)
+        wait_until("readyz 200 after a restart", lambda: http("GET", "/readyz") == 200, 20)
+        if node_id not in Registry.nodes or ids() != before:
+            raise SystemExit(f"other ids after a restart: {before} {ids()}")
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(timeout=15)
         print("lifecycle ok", node_id)
     finally:
         if proc.poll() is None:

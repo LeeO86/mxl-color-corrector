@@ -14,6 +14,8 @@ permissions:
 jobs:
   image:
     runs-on: ubuntu-24.04
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -31,6 +33,21 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             ver="${GITHUB_REF#refs/tags/v}"
             [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            # A tag must match the version the binary reports and the deploy files that go into the
+            # release, the CHANGELOG must have its section, and a release image is never pushed twice.
+            code="$(sed -n 's/.*kVersion\[\] = "\(.*\)".*/\1/p' src/version.hpp)"
+            [[ "$ver" == "$code" ]] || { echo "::error::tag v$ver does not match src/version.hpp ($code)"; exit 1; }
+            grep -qxF "## $ver" CHANGELOG.md || { echo "::error file=CHANGELOG.md::no section '## $ver'"; exit 1; }
+            for file in deploy/k8s/deployment.yaml deploy/docker-compose.yml; do
+              if ! grep -qF "${image}:${ver}" "$file" || grep -F "${image}:" "$file" | grep -qvF "${image}:${ver}"; then
+                echo "::error file=$file::does not use ${image}:${ver}"
+                exit 1
+              fi
+            done
+            if docker buildx imagetools inspect "${image}:${ver}" >/dev/null 2>&1; then
+              echo "::error::${image}:${ver} already exists; a release tag is never moved (tag a new version instead)"
+              exit 1
+            fi
             major="${ver%%.*}"
             minor="${ver%.*}"
             echo "list=${image}:${ver},${image}:${minor},${image}:${major}" >> "$GITHUB_OUTPUT"
@@ -42,7 +59,8 @@ jobs:
             echo "list=${image}:git-${sha7}" >> "$GITHUB_OUTPUT"
             echo "version=git-${sha7}" >> "$GITHUB_OUTPUT"
           fi
-      - uses: docker/build-push-action@v6
+      - id: build
+        uses: docker/build-push-action@v6
         with:
           context: .
           file: docker/Dockerfile
@@ -54,3 +72,37 @@ jobs:
             org.opencontainers.image.version=${{ steps.tags.outputs.version }}
             org.opencontainers.image.licenses=MIT
             io.dmf.mxl.revision=218ddaa0a08c12ffe75fc475ae65aa3d9eef16d7
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: image
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Release notes from CHANGELOG.md
+        env:
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          image=ghcr.io/leeo86/mxl-color-corrector
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="## $version" '$0 == v { on = 1; next } on && /^## / { exit } on { print }' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error file=CHANGELOG.md::section '## $version' is empty"
+            exit 1
+          fi
+          {
+            echo
+            echo "## Image"
+            echo
+            echo '```'
+            echo "${image}:${version}"
+            echo "${image}@${DIGEST}"
+            echo '```'
+          } >> notes.md
+          echo "${image}@${DIGEST}" > image-digest.txt
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md image-digest.txt deploy/k8s/deployment.yaml deploy/docker-compose.yml
