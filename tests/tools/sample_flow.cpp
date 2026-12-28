@@ -89,7 +89,8 @@ int main(int argc, char** argv)
             }
             mxlGrainInfo grain{};
             std::uint8_t* data = nullptr;
-            if (mxlFlowReaderGetGrainNonBlocking(reader, next, &grain, &data) != MXL_STATUS_OK || data == nullptr)
+            // More than a ring late, the place holds another grain.
+            if (mxlFlowReaderGetGrainNonBlocking(reader, next, &grain, &data) != MXL_STATUS_OK || data == nullptr || grain.index != next)
             {
                 ++late;
             }

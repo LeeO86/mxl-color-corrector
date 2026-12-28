@@ -88,6 +88,25 @@ def age(grain):
     return (64 + grain[0] % 800 - grain[3]) % 800
 
 
+def loss_pattern(flow):
+    """What is wrong with the output of the loss pattern, None when it is right."""
+    try:
+        grains = follow(flow, 100)
+    except SystemExit as ex:
+        return str(ex)
+    invalid = [g for g in grains if g[1] & INVALID]
+    if not 40 <= 100 * len(invalid) / len(grains) <= 65:
+        return f"{len(invalid)} of {len(grains)} output grains invalid, expected about 53 %"
+    if any(g[2] != LINES for g in grains):
+        return "an output grain without all its slices"
+    if any(age(g) for g in grains if not g[1] & INVALID):
+        return "a valid output grain shows another picture"
+    old = max(age(g) for g in invalid)
+    if old > 2:
+        return f"an invalid output grain shows a picture {old} grains old, not the last valid one"
+    return None
+
+
 def wait_until(what, pred, seconds):
     start = time.monotonic()
     while time.monotonic() - start < seconds:
@@ -132,18 +151,14 @@ def main():
         wait_until("grains", lambda: metric("grains_processed_total") > 40, 10)
         out = channel()["output_flow"]
 
-        # 1: the loss pattern.
-        grains = follow(out, 100)
-        invalid = [g for g in grains if g[1] & INVALID]
-        if not 40 <= 100 * len(invalid) / len(grains) <= 65:
-            raise SystemExit(f"{len(invalid)} of {len(grains)} output grains invalid, expected about 53 %")
-        if any(g[2] != LINES for g in grains):
-            raise SystemExit("an output grain without all its slices")
-        if any(age(g) for g in grains if not g[1] & INVALID):
-            raise SystemExit("a valid output grain shows another picture")
-        old = max(age(g) for g in invalid)
-        if old > 2:
-            raise SystemExit(f"an invalid output grain shows a picture {old} grains old, not the last valid one")
+        # 1: the loss pattern. Once more when the host was too slow for the corrector or the reader.
+        late = metric("late_grains_total")
+        problem = loss_pattern(out)
+        if problem and (metric("late_grains_total") > late or problem.startswith("only")):
+            print("again, grains were late:", problem, flush=True)
+            problem = loss_pattern(out)
+        if problem:
+            raise SystemExit(problem)
         flagged, missing = metric("invalid_grains_total", ',cause="flagged"'), metric("invalid_grains_total", ',cause="missing"')
         if flagged < 2 or missing < 5 * flagged:
             raise SystemExit(f"invalid_grains_total: flagged {flagged}, missing {missing}")
