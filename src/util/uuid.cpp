@@ -68,6 +68,12 @@ bool isUuid(std::string_view text)
     return parseUuid(text).has_value();
 }
 
+std::string canonicalUuid(std::string const& text)
+{
+    auto const uuid = parseUuid(text);
+    return uuid ? formatUuid(*uuid) : text;
+}
+
 std::string uuidV5(std::string_view namespaceUuid, std::string_view name)
 {
     auto ns = parseUuid(namespaceUuid);

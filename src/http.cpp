@@ -438,6 +438,11 @@ struct HttpServer::Impl
         timeval const sendTimeout{2, 0};
         ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &sendTimeout, sizeof(sendTimeout));
         HttpRequest req;
+        sockaddr_in peer{};
+        socklen_t peerLen = sizeof(peer);
+        char address[INET_ADDRSTRLEN] = "";
+        if (::getpeername(fd, reinterpret_cast<sockaddr*>(&peer), &peerLen) == 0) ::inet_ntop(AF_INET, &peer.sin_addr, address, sizeof(address));
+        req.client = address;
         if (!readHttp(fd, req))
         {
             ::close(fd);

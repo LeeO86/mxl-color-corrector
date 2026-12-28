@@ -55,7 +55,8 @@ class Registry(BaseHTTPRequestHandler):
             self._send(201, b'{"ok":true}')
             return
         if "/health/nodes/" in self.path:
-            self._send(200, b'{"health":"ok"}')
+            known = self.path.rsplit("/", 1)[1] in Registry.nodes
+            self._send(200 if known else 404, b'{"health":"ok"}')
             return
         self._send(404, b'{"error":"no"}')
 

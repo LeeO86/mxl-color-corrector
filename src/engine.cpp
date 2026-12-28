@@ -98,7 +98,7 @@ public:
             catch (JsonError const&)
             {
             }
-            if (existing != id)
+            if (canonicalUuid(existing) != canonicalUuid(id))
             {
                 idMismatch = true;
                 logError("domain_def.json in " + dir + " has id " + existing + " which does not match MXL_OUTPUT_DOMAIN_ID " + id);

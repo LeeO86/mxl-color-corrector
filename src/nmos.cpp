@@ -18,7 +18,9 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
+#include <optional>
 #include <sstream>
 #include <utility>
 
@@ -131,7 +133,9 @@ std::int64_t parseTime(std::string const& text)
         return !part.empty() && part.size() <= most && part.find_first_not_of("0123456789") == std::string::npos;
     };
     if (!digits(seconds, 10) || !digits(nanos, 9)) return -1;
-    return std::stoll(seconds) * 1'000'000'000 + std::stoll(nanos);
+    auto const whole = std::stoll(seconds);
+    constexpr auto kMost = std::numeric_limits<std::int64_t>::max();
+    return whole >= kMost / 1'000'000'000 ? kMost : whole * 1'000'000'000 + std::stoll(nanos);
 }
 
 Json orNull(std::string const& text)
@@ -341,10 +345,17 @@ OutputFormat NmosNode::output(int channel) const
     return channels_[static_cast<std::size_t>(channel - 1)].format;
 }
 
+void NmosNode::logSender(std::size_t index, bool on, std::string const& client) const
+{
+    logInfo(std::string(on ? "sender_enabled" : "sender_disabled") + " channel=" + std::to_string(index + 1) + " sender=" + channels_[index].sender.id +
+            " client=" + client);
+}
+
 void NmosNode::activate(std::size_t index, bool sender, std::string const& mode, std::int64_t at)
 {
     auto& channel = channels_[index];
     auto& port = sender ? channel.sender : channel.receiver;
+    if (sender && port.staged.master != port.active.master) logSender(index, port.staged.master, port.client);
     port.active = port.staged;
     port.active.mode = mode;
     port.active.activationTime = timeText(at);
@@ -611,9 +622,9 @@ void NmosNode::loadRoutes()
             auto& slot = channels_[static_cast<std::size_t>(channel - 1)];
             Leg leg;
             if (auto const* master = item.find("master_enable"); master && master->isBool()) leg.master = master->b;
-            if (auto const* domain = item.find("mxl_domain_id"); domain && domain->isString()) leg.domainId = domain->s;
-            if (auto const* flow = item.find("mxl_flow_id"); flow && flow->isString()) leg.flowId = flow->s;
-            if (auto const* sender = item.find("sender_id"); sender && sender->isString()) leg.peerId = sender->s;
+            if (auto const* domain = item.find("mxl_domain_id"); domain && domain->isString()) leg.domainId = canonicalUuid(domain->s);
+            if (auto const* flow = item.find("mxl_flow_id"); flow && flow->isString()) leg.flowId = canonicalUuid(flow->s);
+            if (auto const* sender = item.find("sender_id"); sender && sender->isString()) leg.peerId = canonicalUuid(sender->s);
             slot.receiver.staged = leg;
             slot.receiver.active = leg;
             // Only written when it is off; an earlier version does not know it.
@@ -679,8 +690,7 @@ bool NmosNode::importRoutes(Json const& routes, std::string& error, bool apply)
     }
     std::lock_guard lock(mu_);
     std::vector<Leg> legs(channels_.size()); // a refused import changes nothing
-    std::vector<bool> senders;               // a file of an earlier version leaves them as they are
-    for (auto const& channel : channels_) senders.push_back(channel.sender.active.master);
+    std::vector<std::optional<bool>> senders(channels_.size()); // a file of an earlier version leaves them as they are
     for (auto const& item : list->a)
     {
         if (!item.isObject() || item.find("channel") == nullptr)
@@ -711,7 +721,7 @@ bool NmosNode::importRoutes(Json const& routes, std::string& error, bool apply)
                 error = "mxl_domain_id must be a UUID";
                 return false;
             }
-            leg.domainId = domain->s;
+            leg.domainId = canonicalUuid(domain->s);
         }
         if (auto const* flow = item.find("mxl_flow_id"); flow && !flow->isNull())
         {
@@ -720,7 +730,7 @@ bool NmosNode::importRoutes(Json const& routes, std::string& error, bool apply)
                 error = "mxl_flow_id must be a UUID";
                 return false;
             }
-            leg.flowId = flow->s;
+            leg.flowId = canonicalUuid(flow->s);
         }
         if (auto const* sender = item.find("sender_id"); sender && !sender->isNull())
         {
@@ -729,7 +739,7 @@ bool NmosNode::importRoutes(Json const& routes, std::string& error, bool apply)
                 error = "sender_id must be a UUID";
                 return false;
             }
-            leg.peerId = sender->s;
+            leg.peerId = canonicalUuid(sender->s);
         }
         if (auto const* on = item.find("sender_master_enable"); on)
         {
@@ -746,13 +756,17 @@ bool NmosNode::importRoutes(Json const& routes, std::string& error, bool apply)
     for (std::size_t i = 0; i < channels_.size(); ++i)
     {
         auto& receiver = channels_[i].receiver;
-        auto& sender = channels_[i].sender;
         receiver.staged = receiver.active = legs[i];
+        receiver.due = 0;
+        receiver.version = nextVersion();
+        if (!senders[i]) continue;
+        auto& sender = channels_[i].sender;
+        if (*senders[i] != sender.active.master) logSender(i, *senders[i], "config_import");
         sender.staged = sender.active;
         sender.staged.mode = sender.staged.requestedTime = sender.staged.activationTime = "";
-        sender.staged.master = sender.active.master = senders[i];
-        receiver.due = sender.due = 0;
-        receiver.version = sender.version = nextVersion();
+        sender.staged.master = sender.active.master = *senders[i];
+        sender.due = 0;
+        sender.version = nextVersion();
     }
     publishRoutesUnlocked();
     changed_ = true;
@@ -771,6 +785,7 @@ int NmosNode::registration(std::string const& method, std::string const& path, s
 void NmosNode::registryLoop()
 {
     std::map<std::pair<std::string, std::string>, std::string> known; // type and id: the version the registry has
+    bool cleaned = false;
     bool again = false;
     while (!stop_)
     {
@@ -796,13 +811,18 @@ void NmosNode::registryLoop()
             current[key] = version;
             if (auto const it = known.find(key); it != known.end() && it->second == version) continue;
             auto code = post(resource);
-            if (code == 200 && resource.type == "node" && known.empty() && !everRegistered_)
+            if (code == 200 && resource.type == "node" && !cleaned)
             {
-                // Left from an earlier run, perhaps with resources that do not exist any more.
+                // Left from an earlier run, perhaps with resources that do not exist any more. Only once:
+                // a node that is there later is this one.
                 (void)registration("DELETE", "resource/nodes/" + nodeId_);
                 code = post(resource);
             }
-            if (code == 200 || code == 201) known[key] = version;
+            if (code == 200 || code == 201)
+            {
+                known[key] = version;
+                cleaned = true;
+            }
             else ok = false;
             reachable = code != 0;
             // Each request to a registry that does not answer waits seconds: give up at the first one, and
@@ -827,7 +847,8 @@ void NmosNode::registryLoop()
             auto const queryHost = config_.nmosQueryAddress.empty() ? config_.nmosRegistryAddress : config_.nmosQueryAddress;
             auto const query = health == 200 ? statusOf(httpExchange(queryHost, config_.nmosQueryPort, "GET", "/x-nmos/query/v1.3/nodes/" + nodeId_, "")) : 0;
             ok = ok && health == 200 && query == 200;
-            if (health == 404 || query == 404)
+            // The Query API can be behind the registration: only a 404 to the heartbeat means the node is gone.
+            if (health == 404)
             {
                 known.clear();
                 if (std::exchange(again, true) == false)
@@ -987,7 +1008,7 @@ Json legJson(bool sender, Leg const& leg)
 }
 } // namespace
 
-int NmosNode::patch(std::size_t index, bool sender, Json const& body, Json& answer, std::string& error)
+int NmosNode::patch(std::size_t index, bool sender, std::string const& client, Json const& body, Json& answer, std::string& error)
 {
     auto& channel = channels_[index];
     auto& port = sender ? channel.sender : channel.receiver;
@@ -1017,7 +1038,7 @@ int NmosNode::patch(std::size_t index, bool sender, Json const& body, Json& answ
         else if (key == (sender ? "receiver_id" : "sender_id"))
         {
             if (!value.isNull() && (!value.isString() || !isUuid(value.s))) return refuse(key + " must be a UUID or null");
-            staged.peerId = value.s;
+            staged.peerId = canonicalUuid(value.s);
         }
         else if (key == "transport_file" && !sender)
         {
@@ -1042,13 +1063,13 @@ int NmosNode::patch(std::size_t index, bool sender, Json const& body, Json& answ
                 if (sender)
                 {
                     auto const& own = isFlow ? channel.format.flowId : config_.outputDomainId;
-                    if (!item.isNull() && item.s != "auto" && item.s != own) return refuse(name + " must be " + own + ", auto or null");
+                    if (!item.isNull() && item.s != "auto" && canonicalUuid(item.s) != canonicalUuid(own)) return refuse(name + " must be " + own + ", auto or null");
                 }
                 else if (!item.isNull() && !isUuid(item.s))
                 {
                     return refuse(name + " must be a UUID or null");
                 }
-                (isFlow ? staged.flowId : staged.domainId) = item.s;
+                (isFlow ? staged.flowId : staged.domainId) = canonicalUuid(item.s);
             }
         }
         else if (key == "activation")
@@ -1067,7 +1088,7 @@ int NmosNode::patch(std::size_t index, bool sender, Json const& body, Json& answ
             if (mode->s != kAbsolute && mode->s != kRelative) return refuse("unknown activation mode " + mode->s);
             auto const time = requested != nullptr ? parseTime(requested->s) : -1;
             if (time < 0) return refuse("requested_time must be <seconds>:<nanoseconds>");
-            due = mode->s == kRelative ? now + time : std::max<std::int64_t>(time, 1);
+            due = mode->s == kRelative ? now + std::min(time, std::numeric_limits<std::int64_t>::max() - now) : std::max<std::int64_t>(time, 1);
             staged.requestedTime = requested->s;
             staged.activationTime = timeText(due);
         }
@@ -1078,6 +1099,7 @@ int NmosNode::patch(std::size_t index, bool sender, Json const& body, Json& answ
     }
     port.staged = staged;
     port.due = due;
+    port.client = client;
     if (staged.mode == kImmediate)
     {
         activate(index, sender, staged.mode, now);
@@ -1133,7 +1155,7 @@ void NmosNode::answerConnection(HttpRequest const& req, std::string const& metho
             std::size_t index = 0;
             Json ignored;
             std::string error = "not found";
-            int const code = findPort(sender, id, index) == nullptr ? 404 : patch(index, sender, *item.find("params"), ignored, error);
+            int const code = findPort(sender, id, index) == nullptr ? 404 : patch(index, sender, req.client, *item.find("params"), ignored, error);
             Json result = code >= 400 ? errorJson(code, error) : Json::object();
             result["id"] = Json::str(id);
             result["code"] = Json::number(code);
@@ -1164,7 +1186,7 @@ void NmosNode::answerConnection(HttpRequest const& req, std::string const& metho
         if (!body(request)) return;
         Json answer;
         std::string error;
-        int const code = patch(index, sender, request, answer, error);
+        int const code = patch(index, sender, req.client, request, answer, error);
         if (code >= 400) return replyError(res, code, error);
         return reply(res, answer, code);
     }

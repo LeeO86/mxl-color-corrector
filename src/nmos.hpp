@@ -81,6 +81,7 @@ private:
         Leg staged;
         Leg active;
         std::int64_t due = 0; // TAI ns of a scheduled activation, 0 for none
+        std::string client;   // the address that sent the last PATCH, for the log
     };
     struct Channel
     {
@@ -110,8 +111,9 @@ private:
     void answerConnection(HttpRequest const& req, std::string const& method, std::vector<std::string> const& path, HttpResponse& res);
     [[nodiscard]] Port* findPort(bool sender, std::string const& id, std::size_t& index);
     // A PATCH on /staged: the status code, and the answer or the error text.
-    int patch(std::size_t index, bool sender, Json const& body, Json& answer, std::string& error);
+    int patch(std::size_t index, bool sender, std::string const& client, Json const& body, Json& answer, std::string& error);
     void activate(std::size_t index, bool sender, std::string const& mode, std::int64_t at);
+    void logSender(std::size_t index, bool on, std::string const& client) const;
     void activationLoop();
     void registryLoop();
     void waitRegistry();

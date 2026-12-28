@@ -15,6 +15,7 @@ struct HttpRequest
     std::string query;
     std::vector<std::pair<std::string, std::string>> headers;
     std::string body;
+    std::string client; // the address of the other end
 
     [[nodiscard]] std::string header(std::string const& name) const;
 };

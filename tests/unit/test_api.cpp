@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -613,6 +614,25 @@ TEST_CASE("nmos: a PATCH is checked whole, and a refused one changes nothing")
     CHECK(node.get(node.sender + "/active").find("transport_params")->a[0].find("mxl_flow_id")->s == node.nmos.output(1).flowId);
 }
 
+TEST_CASE("nmos: ids in capital letters are the same ids")
+{
+    TestNode node;
+    auto const upper = [](std::string text) {
+        for (auto& c : text) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        return text;
+    };
+    auto const flow = node.nmos.output(1).flowId;
+    CHECK(node.ask("PATCH", node.sender + "/staged", "{\"transport_params\":[{\"mxl_flow_id\":\"" + upper(flow) + "\"}]}").status == 200);
+    CHECK(node.get(node.sender + "/staged").find("transport_params")->a[0].find("mxl_flow_id")->s == flow);
+    std::string const source = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    CHECK(node.ask("PATCH", node.receiver + "/staged",
+              "{\"master_enable\":true,\"activation\":{\"mode\":\"activate_immediate\"},\"transport_params\":[{\"mxl_flow_id\":\"" + upper(source) + "\"}]}").status == 200);
+    CHECK(node.nmos.route(1).flowId == source);
+    std::string error;
+    REQUIRE(node.nmos.importRoutes(parseJson("[{\"channel\":1,\"master_enable\":true,\"mxl_flow_id\":\"" + upper(source) + "\"}]"), error));
+    CHECK(node.nmos.route(1).flowId == source);
+}
+
 TEST_CASE("nmos: scheduled activations wait, lock and can be cancelled")
 {
     TestNode node;
@@ -628,6 +648,24 @@ TEST_CASE("nmos: scheduled activations wait, lock and can be cancelled")
     CHECK(node.ask("PATCH", node.sender + "/staged", R"({"activation":{"mode":null}})").status == 200);
     CHECK(node.ask("PATCH", node.sender + "/staged", relative("0:100000000")).status == 202);
     CHECK(node.nmos.route(1).senderEnable);
+    CHECK(waitFor([&] { return !node.nmos.route(1).senderEnable; }));
+    // Further away than the clock counts: it waits.
+    auto const far = node.ask("PATCH", node.sender + "/staged",
+        R"({"master_enable":true,"activation":{"mode":"activate_scheduled_relative","requested_time":"9999999999:999999999"}})");
+    CHECK(far.status == 202);
+    CHECK(parseJson(far.body).find("activation")->find("activation_time")->s.front() != '-');
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    CHECK_FALSE(node.nmos.route(1).senderEnable);
+    // An import that does not name the sender leaves its scheduled activation.
+    std::string error;
+    REQUIRE(node.nmos.importRoutes(parseJson(R"([{"channel":1,"master_enable":false}])"), error));
+    CHECK(node.ask("PATCH", node.sender + "/staged", kOff).status == 423);
+    CHECK(node.ask("PATCH", node.sender + "/staged", R"({"activation":{"mode":null}})").status == 200);
+    // So does the receiver, stopped and started before the time.
+    CHECK(node.ask("PATCH", node.sender + "/staged", kOn).status == 200);
+    CHECK(node.ask("PATCH", node.sender + "/staged", relative("0:200000000")).status == 202);
+    CHECK(node.ask("PATCH", node.receiver + "/staged", kOff).status == 200);
+    CHECK(node.ask("PATCH", node.receiver + "/staged", kOn).status == 200);
     CHECK(waitFor([&] { return !node.nmos.route(1).senderEnable; }));
     CHECK(node.get(node.sender + "/active").find("activation")->find("mode")->s == "activate_scheduled_relative");
     CHECK(node.get(node.sender + "/staged").find("activation")->find("mode")->isNull());
@@ -653,6 +691,9 @@ TEST_CASE("nmos: the registry has what the Node API shows, and gets only what ch
     std::mutex mu;
     std::map<std::string, std::string> held; // id: resource
     std::vector<std::string> posts;
+    int deleted = 0;
+    // The node of an earlier run is still there, and the Query API shows a node only later.
+    std::chrono::steady_clock::time_point shownAt{};
     HttpServer registry([&](HttpRequest const& req, HttpResponse& res) {
         std::lock_guard lock(mu);
         auto const id = req.path.substr(req.path.rfind('/') + 1);
@@ -665,8 +706,15 @@ TEST_CASE("nmos: the registry has what the Node API shows, and gets only what ch
             auto const* parent = data->find(posts.back() == "device" ? "node_id" : "device_id");
             res.status = parent != nullptr && held.count(parent->s) == 0 ? 400 : held.count(data->find("id")->s) != 0 ? 200 : 201;
             if (res.status != 400) held[data->find("id")->s] = data->dump();
+            if (posts.back() == "node") shownAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
             return;
         }
+        if (req.path.find("/query/") != std::string::npos && std::chrono::steady_clock::now() < shownAt)
+        {
+            res.status = 404;
+            return;
+        }
+        if (req.method == "DELETE" && req.path.find("/nodes/") != std::string::npos) ++deleted;
         res.status = held.count(id) == 0 ? 404 : req.method == "DELETE" ? 204 : 200;
         if (req.method == "DELETE") held.erase(id);
     });
@@ -692,9 +740,12 @@ TEST_CASE("nmos: the registry has what the Node API shows, and gets only what ch
         posts.clear();
         if (all) held.clear();
     };
+    held[node.nmos.nodeId()] = "earlier run";
     node.nmos.start();
-    CHECK(waitFor([&] { return node.nmos.registered(); }));
+    CHECK(waitFor([&] { return node.nmos.registered(); }, 8000));
     CHECK(same());
+    CHECK(deleted == 1);
+    CHECK(posts.size() == 7); // the node twice, everything else once
     clear(false);
     node.ask("PATCH", node.sender + "/staged", kOff);
     CHECK(waitFor(same));
