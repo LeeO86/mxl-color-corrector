@@ -9,10 +9,13 @@ namespace cc
 {
 namespace
 {
+constexpr int kMaxDepth = 64;
+
 struct Parser
 {
     std::string_view text;
     std::size_t i = 0;
+    int depth = 0;
 
     [[noreturn]] void fail(char const* what) const
     {
@@ -47,8 +50,14 @@ struct Parser
     Json parseValue()
     {
         char const c = peek();
-        if (c == '{') return parseObject();
-        if (c == '[') return parseArray();
+        if (c == '{' || c == '[')
+        {
+            // The parser calls itself per level: a limit keeps the stack safe.
+            if (++depth > kMaxDepth) fail("nested too deep");
+            Json nested = c == '{' ? parseObject() : parseArray();
+            --depth;
+            return nested;
+        }
         if (c == '"') return Json::str(parseString());
         if (c == 't' || c == 'f') return Json::boolean(parseBool());
         if (c == 'n')

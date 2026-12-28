@@ -220,3 +220,25 @@ TEST_CASE("uuid v5 is deterministic")
     CHECK(a != c);
     CHECK(isUuid(a));
 }
+
+TEST_CASE("JSON deeper than 64 levels is refused")
+{
+    auto nested = [](std::string const& open, std::string const& close, int levels) {
+        std::string text;
+        for (int i = 0; i < levels; ++i) text += open;
+        text += "1";
+        for (int i = 0; i < levels; ++i) text += close;
+        return text;
+    };
+    CHECK_NOTHROW((void)parseJson(nested("[", "]", 64)));
+    CHECK_THROWS_AS((void)parseJson(nested("[", "]", 65)), JsonError);
+    CHECK_NOTHROW((void)parseJson(nested("{\"a\":", "}", 64)));
+    CHECK_THROWS_AS((void)parseJson(nested("{\"a\":", "}", 65)), JsonError);
+    CHECK_THROWS_AS((void)parseJson(nested("[", "", 100000)), JsonError);
+    CHECK_THROWS_AS((void)parseJson(nested("{\"a\":", "", 60000)), JsonError);
+    // Brackets in a string and many values side by side are not depth.
+    CHECK(parseJson("[\"" + std::string(1000, '[') + "\"]").a[0].s.size() == 1000);
+    std::string wide = "[";
+    for (int i = 0; i < 1000; ++i) wide += "[{}],";
+    CHECK(parseJson(wide + "1]").a.size() == 1001);
+}
