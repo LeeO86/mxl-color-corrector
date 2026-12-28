@@ -65,6 +65,7 @@ public:
 private:
     bool validChannel(int channel) const;
     void publishLocked(int channel);
+    void setMatrixLocked(std::size_t i);
     void persistLocked();
     void loadLocked();
     Controls defaultControls() const;
@@ -72,6 +73,9 @@ private:
     Config config_;
     mutable std::recursive_mutex mu_;
     std::vector<ChannelSlots> channels_;
+    // What the media threads read, under its own lock: mu_ is held while the state file is written and
+    // while a change is sent to the UI clients, which a slow client delays.
+    mutable std::mutex matrixMu_;
     std::vector<FixedMatrix> matrices_;
     std::vector<Preset> presets_;
     std::uint64_t generation_ = 1;

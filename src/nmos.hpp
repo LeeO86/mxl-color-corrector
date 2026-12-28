@@ -84,6 +84,7 @@ private:
     void deregister() const;
     void loadRoutes();
     void persistRoutesUnlocked() const;
+    void publishRoutesUnlocked();
     [[nodiscard]] std::string origin() const;
     [[nodiscard]] std::string deviceLabel() const;
     [[nodiscard]] std::string controlsJson() const;
@@ -94,6 +95,10 @@ private:
     std::string deviceId_;
     std::vector<Channel> channels_;
     mutable std::mutex mu_;
+    // The active routes as the media threads read them, under their own lock: mu_ is held while a
+    // request is answered and routes.json is written.
+    mutable std::mutex routesMu_;
+    std::vector<NmosRoute> routes_;
     std::thread registry_;
     std::atomic<bool> stop_{false};
     std::atomic<bool> registered_{false};

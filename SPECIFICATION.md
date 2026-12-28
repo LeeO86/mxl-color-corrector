@@ -59,7 +59,8 @@ repo is MIT).
 - The control state is a small immutable struct (the computed matrix plus clip
   settings). The UI/API builds a new one and swaps it atomically; the worker picks
   it up **at the start of a grain**, so one grain is never processed with two
-  different settings.
+  different settings. The worker reads the settings and the route under locks of their own, which
+  are never held while a client is written to or a file is saved.
 
 ---
 

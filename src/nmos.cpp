@@ -134,6 +134,7 @@ NmosNode::NmosNode(Config config)
         channel.flowId = channel.format.flowId;
     }
     loadRoutes();
+    publishRoutesUnlocked();
 }
 
 bool NmosNode::ready() const
@@ -217,15 +218,21 @@ std::string NmosNode::version() const
 
 NmosRoute NmosNode::route(int channel) const
 {
-    std::lock_guard lock(mu_);
-    if (channel < 1 || channel > static_cast<int>(channels_.size())) return {};
-    auto const& leg = channels_[static_cast<std::size_t>(channel - 1)].active;
-    NmosRoute route;
-    route.enable = leg.master && !leg.flowId.empty();
-    route.domainId = leg.domainId;
-    route.flowId = leg.flowId;
-    route.senderId = leg.senderId;
-    return route;
+    std::lock_guard lock(routesMu_);
+    if (channel < 1 || channel > static_cast<int>(routes_.size())) return {};
+    return routes_[static_cast<std::size_t>(channel - 1)];
+}
+
+void NmosNode::publishRoutesUnlocked()
+{
+    std::vector<NmosRoute> routes;
+    for (auto const& channel : channels_)
+    {
+        auto const& leg = channel.active;
+        routes.push_back({leg.master && !leg.flowId.empty(), leg.domainId, leg.flowId, leg.senderId});
+    }
+    std::lock_guard lock(routesMu_);
+    routes_ = std::move(routes);
 }
 
 void NmosNode::setOutput(int channel, OutputFormat format)
@@ -247,6 +254,7 @@ OutputFormat NmosNode::output(int channel) const
 void NmosNode::activate(Channel& channel)
 {
     channel.active = channel.staged;
+    publishRoutesUnlocked();
     persistRoutesUnlocked();
 }
 
@@ -444,11 +452,7 @@ bool NmosNode::importRoutes(Json const& routes, std::string& error)
         return false;
     }
     std::lock_guard lock(mu_);
-    for (auto& channel : channels_)
-    {
-        channel.staged = {};
-        channel.active = {};
-    }
+    std::vector<Leg> legs(channels_.size()); // a refused import changes nothing
     for (auto const& item : list->a)
     {
         if (!item.isObject() || item.find("channel") == nullptr)
@@ -499,10 +503,14 @@ bool NmosNode::importRoutes(Json const& routes, std::string& error)
             }
             leg.senderId = sender->s;
         }
-        auto& slot = channels_[static_cast<std::size_t>(channel - 1)];
-        slot.staged = leg;
-        slot.active = leg;
+        legs[static_cast<std::size_t>(channel - 1)] = leg;
     }
+    for (std::size_t i = 0; i < channels_.size(); ++i)
+    {
+        channels_[i].staged = legs[i];
+        channels_[i].active = legs[i];
+    }
+    publishRoutesUnlocked();
     persistRoutesUnlocked();
     return true;
 }

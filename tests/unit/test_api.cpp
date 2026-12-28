@@ -2,6 +2,7 @@
 #include "http.hpp"
 #include "version.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -256,4 +257,47 @@ TEST_CASE("http api: widened ranges, setting origins, status version, preset nam
     CHECK(statusOf(httpGet(port, "DELETE", "/api/v1/channels/1/presets/warm%20look")) == "200");
     server.stop();
     std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("a slow UI client does not hold up the media threads")
+{
+    auto dir = std::filesystem::temp_directory_path() / "mxl-cc-slow-ui-test";
+    std::filesystem::create_directories(dir);
+    Config config = loadConfig({{"CC_CHANNELS", "1"}, {"CC_STATE_DIR", dir.string()}, {"NMOS_HOST_ADDRESS", "192.0.2.10"}}, {});
+    ControlStore store(config);
+    std::atomic<bool> sending{false};
+    // The change is sent to the UI clients from the listener; a client that does not read takes its time.
+    store.setListener([&](int) {
+        sending = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    });
+    std::thread ui([&] {
+        std::string error;
+        Json body = Json::object();
+        body["gain"] = Json::number(120);
+        store.patch(1, body, error);
+    });
+    while (!sending) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    auto const start = std::chrono::steady_clock::now();
+    (void)store.matrix(1);
+    auto const waited = std::chrono::steady_clock::now() - start;
+    ui.join();
+    CHECK(waited < std::chrono::milliseconds(100));
+}
+
+TEST_CASE("a refused import keeps the routes")
+{
+    auto dir = std::filesystem::temp_directory_path() / "mxl-cc-import-test";
+    std::filesystem::create_directories(dir);
+    Config config = loadConfig({{"CC_CHANNELS", "1"}, {"CC_STATE_DIR", dir.string()}, {"NMOS_HOST_ADDRESS", "192.0.2.10"}}, {});
+    NmosNode nmos(config);
+    std::string error;
+    auto const flow = std::string("22222222-2222-4222-8222-222222222222");
+    auto routes = [&](std::string const& flowId) {
+        return parseJson("[{\"channel\":1,\"master_enable\":true,\"mxl_domain_id\":\"11111111-1111-4111-8111-111111111111\",\"mxl_flow_id\":\"" + flowId + "\"}]");
+    };
+    REQUIRE(nmos.importRoutes(routes(flow), error));
+    CHECK_FALSE(nmos.importRoutes(routes("not-a-uuid"), error));
+    CHECK(nmos.route(1).enable);
+    CHECK(nmos.route(1).flowId == flow);
 }
