@@ -111,6 +111,7 @@ It works without Linux capabilities (`--cap-drop ALL --security-opt no-new-privi
 A writer that restarts re-creates its flow under the same id, with a new data file. A channel re-opens it by itself, without an IS-05 activation:
 - at once on `MXL_ERR_FLOW_INVALID`, or when the head has stood for two grain periods and the flow's file is gone or replaced;
 - then after 100, 200 and 500 ms, and every second while it is missing;
+- only every 2 s when the same files were opened just before and are invalid again (files copied by another tool);
 - every second while nothing is written, when another directory with the same domain id (origin and mirror) has the same flow and its newest grain is less than 500 ms old;
 - and at once when its files show up or change, for the whole time it is missing: its domain's `domain_def.json`, the flow directory and its data file, checked every 20 ms (three `stat` calls). The slower retries are left for flows that are there but do not open.
 

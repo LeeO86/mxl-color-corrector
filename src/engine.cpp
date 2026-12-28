@@ -232,6 +232,10 @@ struct Engine::Impl
         std::string watchDir;      // the source domain's directory (scanned, or the last known)
         FlowFiles watchFiles;      // the flow's files at the last failed attempt
         double watchDue = 0;
+        // The files of the last re-open, and when it was: MXL calls a copied data file invalid at
+        // every read, so the same files are opened again only every 2 s.
+        FlowFiles reopenFiles;
+        double reopenedAt = 0;
         std::uint64_t lastOut = MXL_UNDEFINED_INDEX; // last whole output grain committed
         bool holding = false;
         hold::HeldPicture held;      // the last output grain, or of an interlaced flow the last field of each parity
@@ -248,6 +252,7 @@ struct Engine::Impl
         // behind) is held too, until it writes again or a new writer replaces the flow.
         std::uint64_t lastWrite = 0;
         double writeSeenAt = 0;
+        bool written = false; // a write since the open: files that nobody writes show none
         bool stallHold = false;
         double lookDue = 0; // next look for the flow in another directory
         // A source that is written, but only with invalid grains: since when, and whether the output
@@ -446,7 +451,15 @@ struct Engine::Impl
             phaseWait = false;
             if (reopen.active()) return;
             auto const now = monoNow();
-            reopen.start(now);
+            auto const files = flowFiles(sourceDir, route.substr(route.find('/') + 1));
+            bool const again = reason != "flow_moved" && files.present() && files == reopenFiles && now - reopenedAt < 2.0;
+            reopen.start(now, again ? reopenedAt + 2.0 - now : 0.0);
+            if (again)
+            {
+                watchDir = sourceDir;
+                watchFiles = files;
+                watchDue = now + 0.02;
+            }
             if (!resumePending)
             {
                 lostAt = now;
@@ -499,6 +512,7 @@ struct Engine::Impl
                     }
                 }
                 auto const foundDir = findDomain(config.scanPath, route.domainId, route.flowId, sourceDir);
+                auto const files = flowFiles(foundDir, route.flowId);
                 auto opened = foundDir.empty() ? SourceReader::Open::DomainMissing : source.open(foundDir, route.flowId);
                 VideoFormat format;
                 if (opened == SourceReader::Open::Ok)
@@ -556,12 +570,15 @@ struct Engine::Impl
                     logInfo("mxl_flow_reopened channel=" + ch + " source=" + key + " attempts=" + std::to_string(reopen.attempts() + 1) +
                             " after_ms=" + std::to_string(static_cast<long>((now - lostAt) * 1000.0)));
                     runtime.addFlowReopen(channel);
+                    reopenFiles = files;
+                    reopenedAt = now;
                     reopen.reset();
                 }
                 lastHead = MXL_UNDEFINED_INDEX;
                 headSeenAt = now;
                 probeDue = 0;
                 lastWrite = 0;
+                written = false;
                 writeSeenAt = now;
                 // While a picture is held, its age counts on: CC_HOLD_MAX_S covers the loss and the
                 // invalid grains after it.
@@ -645,6 +662,7 @@ struct Engine::Impl
                 // slow writer fills a grain.
                 if (info.runtime.lastWriteTime != lastWrite)
                 {
+                    written = lastWrite != 0;
                     lastWrite = info.runtime.lastWriteTime;
                     writeSeenAt = now;
                     if (stallHold)
@@ -756,7 +774,7 @@ struct Engine::Impl
                 }
                 auto const resume = hold::resumeAt(head, config.wholeGrainOffset, decision.slice, lastOut, catchUp());
                 bool const writing = monoNow() - writeSeenAt < stallAfter;
-                if (resume.action == hold::Action::Rephase && writing)
+                if (resume.action == hold::Action::Rephase && writing && written)
                 {
                     // The source runs far behind the output (a writer indexing by UTC is 37 s behind
                     // TAI) and would never catch up; the output cannot go back. Make the output flow

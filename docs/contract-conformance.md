@@ -31,7 +31,7 @@ Gaps: NMOS-1, NMOS-2, NMOS-26, HLT-2 (one part), CFG-4 (one setting), WID-8, REL
 
 | Requirement | Status | Evidence or reason |
 | --- | --- | --- |
-| MXL-1 | met | `findDomain()` in `src/mxl_source.cpp`, looked up at every open: of several directories with one id, the one with the live flow; `tests/mxl/test_flow_reopen.cpp`, lab |
+| MXL-1 | met | `findDomain()` in `src/mxl_source.cpp`, looked up at every open: of several directories with one id, the one with the live flow; `tests/mxl/test_flow_reopen.cpp`, lab. Live means that the newest grain is less than 500 ms behind TAI, so a source that indexes further behind is not preferred over a dead copy |
 | MXL-2 | met | `openOwn()` in `src/engine.cpp` |
 | MXL-3 | met | `openOwn()`: error log, exit 78, no change and no flow clean-up in that directory |
 | MXL-4 | met | Only `MXL_OUTPUT_DOMAIN_DIR` is written, and only with the own id |
@@ -42,7 +42,7 @@ Gaps: NMOS-1, NMOS-2, NMOS-26, HLT-2 (one part), CFG-4 (one setting), WID-8, REL
 | MXL-9 | met | `MXL_HISTORY_DURATION_NS`, default 200 ms |
 | MXL-10 | met | README "Platform" |
 | MXL-11 | not applicable | No audio flows |
-| MXL-12 | met | `tests/integration/reopen.py`, `tests/mxl/test_flow_reopen.cpp`; lab: source paused, stopped, killed, replaced (also by another rate or raster, and after an invalid last grain), domain gone, files renamed, two directories with one domain id. Not tested with a real replication agent |
+| MXL-12 | met | `tests/integration/reopen.py`, `tests/mxl/test_flow_reopen.cpp`; lab: source paused, stopped, killed, replaced (also by another rate or raster, and after an invalid last grain), domain gone, files renamed, two directories with one domain id. Flow files copied by another tool are invalid for MXL at every read: they are opened again about every 2 s and the hold goes on (`reopen.py`); a new flow is read at once. Not tested with a real replication agent |
 | MXL-13 | met | `invalid_grains_total`, `late_grains_total`; `tests/integration/invalid_source.py` |
 | MXL-14 | met | `CC_READ_OFFSET_GRAINS` in whole-grain mode; slice mode follows the writer and needs none |
 | MXL-15 | met | `CMakeLists.txt` and `docker/Dockerfile` name a commit |

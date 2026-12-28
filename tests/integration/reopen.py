@@ -11,6 +11,9 @@ A paced pattern writer feeds channel 1.
    appearing. In the passes with a lagging writer its whole domain directory is removed, and
    the writer makes the domain again with domain_def.json 300 ms after the flow; grains again
    within 0.15 s of domain_def.json appearing.
+4c. (writer on the clock only) It is killed and its data file replaced by a copy (MXL calls that
+   invalid at every read): about one re-open every 2 s, the hold goes on and expires; a new flow
+   is then read at once.
 5. (writer on the clock only) A writer 37 s behind the clock (indexing by UTC) replaces it: the
    output cannot go back, so the output flow is made again in its timing.
 Until the hold limit, no output grain is flagged invalid (the hold fills in the stall time).
@@ -318,6 +321,35 @@ def run(mode):
             raise SystemExit(f"grains came back {results['reappear_2s']:.3f} s after the flow reappeared, more than {REAPPEAR_S} s")
 
         if LAG == 0:
+            # 4c: the flow's data file is a copy and nobody writes.
+            fifth.send_signal(signal.SIGKILL)
+            fifth.wait(timeout=5)
+            flow_dir = os.path.join(BASE, "src", FLOW + ".mxl-flow")
+            data = os.path.join(flow_dir, "data")
+            shutil.copyfile(data, data + ".copy")
+            os.replace(data + ".copy", data)
+            reopens = metric("flow_reopens_total")
+            c0 = output_head(out_flow)
+            time.sleep(5.0)
+            results["copied_reopens_in_5s"] = metric("flow_reopens_total") - reopens
+            if not 1 <= results["copied_reopens_in_5s"] <= 4:
+                raise SystemExit(f"{results['copied_reopens_in_5s']:.0f} re-opens of a copied flow in 5 s, expected about one every 2 s")
+            c1 = output_head(out_flow)
+            if c0 is None or c1 is None or c1 < c0 + 200:
+                raise SystemExit(f"output did not go on with a copied flow: {c0} -> {c1}")
+            if channel()["state"] != "no_signal":
+                raise SystemExit(f"state {channel()['state']} with a copied flow after CC_HOLD_MAX_S")
+            # Right after a re-open the next one is 2 s away: a new flow must not wait for it.
+            reopens = metric("flow_reopens_total")
+            wait_until("the next re-open of the copy", lambda: metric("flow_reopens_total") > reopens, 3)
+            time.sleep(0.2)
+            os.rename(flow_dir, flow_dir + ".copied")
+            base = metric("grains_processed_total")
+            fifth = writer(3)
+            procs.append(fifth)
+            wait_until("the new flow", lambda: os.path.exists(data), 5)
+            results["after_copy"] = wait_until("grains after the copied flow", lambda: metric("grains_processed_total") > base + 2, RESUME_S + 1)
+
             # 5: a writer 37 s behind the clock replaces it. The output is made again in its timing.
             fifth.wait(timeout=10)
             wait_until("holding", lambda: channel()["state"] == "holding", 1)

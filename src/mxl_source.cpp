@@ -165,12 +165,12 @@ double ReopenSchedule::delayAfter(int failures)
     return 1.0;
 }
 
-void ReopenSchedule::start(double now)
+void ReopenSchedule::start(double now, double delay)
 {
     active_ = true;
     attempts_ = 0;
     started_ = now;
-    next_ = now;
+    next_ = now + delay;
 }
 
 void ReopenSchedule::reset()

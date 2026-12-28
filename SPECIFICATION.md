@@ -211,7 +211,9 @@ reader still holds the old file; its head stands, and a read past it returns
   flow that is back is complete. The slower retries are left for a flow that is there but does
   not open. A route to a flow that is not there yet is opened in the same way, as soon as the
   flow shows up in a known domain. Any other failed read re-opens the source the same way
-  (`mxl_reader_error`, `reason=read_error`).
+  (`mxl_reader_error`, `reason=read_error`). A data file copied by another tool opens, but MXL
+  calls it invalid at every read; the same files are opened again only 2 s after the last
+  re-open, and changed files at once.
 - **Stall.** A writer that stops without deleting its flow (killed, flow directory left) leaves
   a valid flow that is no longer written. After no write (slice commits count) for ten grain
   periods, at least 250 ms, the channel holds (`mxl_source_stalled`). A writer that pauses
@@ -257,7 +259,8 @@ reader still holds the old file; its head stands, and a read past it returns
   hold limit still counts during the wait. A source further behind (a writer indexing by UTC
   is 37 s behind TAI) would never catch up while the output keeps its timing. The output flow
   is then made again in the source's timing (`mxl_output_recreated` with `lag_grains`, same
-  flow id), and readers re-open it as a re-created flow. Grains of a late writer that the held
+  flow id), and readers re-open it as a re-created flow. This needs a write seen since the open;
+  old files that nobody writes are held over. Grains of a late writer that the held
   ones already cover are skipped. A grain
   that is still too early while the head is past it (left unfinished, or never written: a
   re-created flow starts at its own head, and whole-grain mode reads one grain behind it)

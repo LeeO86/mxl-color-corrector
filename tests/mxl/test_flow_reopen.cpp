@@ -331,6 +331,9 @@ TEST_CASE("re-open schedule: at once, then 100, 200, 500 ms, then every second")
     schedule.reset();
     CHECK_FALSE(schedule.active());
     CHECK(schedule.attempts() == 0);
+    schedule.start(20.0, 1.5);
+    CHECK_FALSE(schedule.due(21.4));
+    CHECK(schedule.due(21.5));
 }
 
 TEST_CASE("flowFiles: a flow that is back, re-created or whose domain is made again shows as changed")

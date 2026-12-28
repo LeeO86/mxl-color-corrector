@@ -86,11 +86,12 @@ struct FlowFiles
 [[nodiscard]] bool removableDomain(std::string const& dir, std::string const& domainId);
 
 // When to try again to open a flow that was deleted or re-created: at once, then after 100, 200
-// and 500 ms, then every second, counted from the first attempt's failure.
+// and 500 ms, then every second, counted from the first attempt's failure. `delay` puts the first
+// attempt off.
 class ReopenSchedule
 {
 public:
-    void start(double now);
+    void start(double now, double delay = 0);
     void reset();
     [[nodiscard]] bool active() const { return active_; }
     [[nodiscard]] bool due(double now) const { return active_ && now >= next_; }
