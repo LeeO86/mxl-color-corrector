@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -18,6 +19,24 @@
 #include "doctest/doctest.h"
 
 using namespace cc;
+
+namespace
+{
+// A directory of its own per test, removed at the end.
+struct TempDir
+{
+    std::filesystem::path path;
+    TempDir()
+    {
+        auto name = (std::filesystem::temp_directory_path() / "mxl-cc-test-XXXXXX").string();
+        REQUIRE(::mkdtemp(name.data()) != nullptr);
+        path = name;
+    }
+    ~TempDir() { std::filesystem::remove_all(path); }
+    TempDir(TempDir const&) = delete;
+    TempDir& operator=(TempDir const&) = delete;
+};
+} // namespace
 
 namespace
 {
@@ -265,8 +284,8 @@ TEST_CASE("http api: widened ranges, setting origins, status version, preset nam
 
 TEST_CASE("a slow UI client does not hold up the media threads")
 {
-    auto dir = std::filesystem::temp_directory_path() / "mxl-cc-slow-ui-test";
-    std::filesystem::create_directories(dir);
+    TempDir const temp;
+    auto const& dir = temp.path;
     Config config = loadConfig({{"CC_CHANNELS", "1"}, {"CC_STATE_DIR", dir.string()}, {"NMOS_HOST_ADDRESS", "192.0.2.10"}}, {});
     ControlStore store(config);
     std::atomic<bool> sending{false};
@@ -291,8 +310,8 @@ TEST_CASE("a slow UI client does not hold up the media threads")
 
 TEST_CASE("a refused import keeps the routes")
 {
-    auto dir = std::filesystem::temp_directory_path() / "mxl-cc-import-test";
-    std::filesystem::create_directories(dir);
+    TempDir const temp;
+    auto const& dir = temp.path;
     Config config = loadConfig({{"CC_CHANNELS", "1"}, {"CC_STATE_DIR", dir.string()}, {"NMOS_HOST_ADDRESS", "192.0.2.10"}}, {});
     NmosNode nmos(config);
     std::string error;
@@ -308,8 +327,8 @@ TEST_CASE("a refused import keeps the routes")
 
 TEST_CASE("readyz: starting, and not registered yet")
 {
-    auto dir = std::filesystem::temp_directory_path() / "mxl-cc-ready-test";
-    std::filesystem::create_directories(dir);
+    TempDir const temp;
+    auto const& dir = temp.path;
     std::map<std::string, std::string> env{{"CC_CHANNELS", "2"}, {"CC_STATE_DIR", dir.string()}, {"NMOS_HOST_ADDRESS", "192.0.2.10"}};
     auto readyz = [&](std::map<std::string, std::string> const& with, bool running) {
         Config config = loadConfig(with, {});
@@ -356,8 +375,8 @@ TEST_CASE("metrics: one TYPE line per name")
 
 TEST_CASE("a state file survives a full volume")
 {
-    auto dir = std::filesystem::temp_directory_path() / "mxl-cc-full-test";
-    std::filesystem::create_directories(dir);
+    TempDir const temp;
+    auto const& dir = temp.path;
     auto const path = (dir / "state.json").string();
     REQUIRE(writeFileAtomic(path, "good").empty());
     std::filesystem::remove(path + ".tmp");
@@ -371,8 +390,8 @@ TEST_CASE("a state file survives a full volume")
 
 TEST_CASE("a refused receiver PATCH changes nothing")
 {
-    auto dir = std::filesystem::temp_directory_path() / "mxl-cc-staged-test";
-    std::filesystem::create_directories(dir);
+    TempDir const temp;
+    auto const& dir = temp.path;
     NmosNode nmos(loadConfig({{"CC_CHANNELS", "1"}, {"CC_STATE_DIR", dir.string()}, {"NMOS_HOST_ADDRESS", "192.0.2.10"}}, {}));
     HttpRequest req;
     req.method = "GET";
