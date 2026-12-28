@@ -117,8 +117,15 @@ int main()
         engine.start();
         started = true;
         cc::logInfo("web port " + std::to_string(web.port()) + " nmos port " + std::to_string(config.nmosPort) + " address " + config.nmosHostAddress);
+        std::string stuckBefore;
         while (gSignal.load() == 0)
         {
+            if (auto const stuck = runtime.stuckThreads(services.stuckAfterS); stuck != stuckBefore)
+            {
+                if (stuck.empty()) cc::logWarn("media_thread_moves_again " + stuckBefore);
+                else cc::logError("media_thread_stuck " + stuck + " has not moved for " + std::to_string(static_cast<int>(services.stuckAfterS)) + " s, /livez answers 503");
+                stuckBefore = stuck;
+            }
             web.broadcast(cc::eventsHello(services));
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
         }

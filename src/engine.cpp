@@ -493,6 +493,7 @@ struct Engine::Impl
 
         while (!stop.load())
         {
+            runtime.beat(channel);
             auto route = nmos.route(channel);
             if (!route.enable)
             {
@@ -1105,6 +1106,7 @@ void Engine::stop()
 void Engine::shutdown()
 {
     if (!impl_) return;
+    impl_->runtime.stopWatch();
     impl_->stop.store(true);
     for (auto& thread : impl_->threads)
     {

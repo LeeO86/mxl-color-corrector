@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <mutex>
@@ -87,6 +88,13 @@ public:
     void addInvalid(int channel, bool missing);
     void setPreview(int channel, std::vector<std::uint8_t> input, std::vector<std::uint8_t> output);
 
+    // A media thread reports every pass of its loop. stuckThreads names the ones that stopped doing so
+    // for `seconds`, empty when all move; a thread that has not started yet does not count, and none
+    // does after stopWatch (a stop waits for the threads).
+    void beat(int channel);
+    void stopWatch() { watch_.store(false); }
+    [[nodiscard]] std::string stuckThreads(double seconds) const;
+
     [[nodiscard]] ChannelStats snapshot(int channel) const;
     [[nodiscard]] std::vector<std::uint8_t> preview(int channel, bool output) const;
     [[nodiscard]] std::string render(double processCpuSeconds) const;
@@ -96,6 +104,8 @@ private:
     mutable std::mutex mu_;
     std::vector<ChannelStats> channels_;
     std::vector<ClipWindow> clips_;
+    std::vector<std::atomic<std::int64_t>> beats_; // steady clock in ns, 0 before the first one
+    std::atomic<bool> watch_{true};
 };
 
 [[nodiscard]] double processCpuSeconds();

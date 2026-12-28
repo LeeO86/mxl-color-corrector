@@ -355,6 +355,40 @@ TEST_CASE("readyz: starting, and not registered yet")
     CHECK(waiting.find("\"nmos_registered\":false") != std::string::npos);
 }
 
+TEST_CASE("livez: 503 names a media thread that does not move, not during the start or a stop")
+{
+    TempDir const temp;
+    Config config = loadConfig({{"CC_CHANNELS", "2"}, {"CC_STATE_DIR", temp.path.string()}, {"NMOS_HOST_ADDRESS", "192.0.2.10"}}, {});
+    ControlStore store(config);
+    RuntimeBoard runtime(2);
+    NmosNode nmos(config);
+    auto livez = [&](double limit) {
+        Services services{&store, &runtime, &nmos, nullptr, false};
+        services.stuckAfterS = limit;
+        HttpRequest req;
+        req.method = "GET";
+        req.path = "/livez";
+        HttpResponse res;
+        dispatchHttp(services, req, res);
+        return std::to_string(res.status) + " " + res.body;
+    };
+    CHECK(livez(0.02) == "200 ok\n"); // no channel has started yet
+    runtime.beat(1);
+    runtime.beat(2);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    runtime.beat(1);
+    CHECK(livez(10) == "200 ok\n");
+    auto const stuck = livez(0.02);
+    CHECK(stuck.rfind("503 ", 0) == 0);
+    CHECK(stuck.find("cc-ch2") != std::string::npos);
+    CHECK(stuck.find("cc-ch1") == std::string::npos);
+    runtime.beat(2);
+    CHECK(livez(0.02) == "200 ok\n");
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    runtime.stopWatch();
+    CHECK(livez(0.02) == "200 ok\n");
+}
+
 TEST_CASE("metrics: one TYPE line per name")
 {
     RuntimeBoard runtime(3);
