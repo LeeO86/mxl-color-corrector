@@ -4,8 +4,8 @@
 
 **Changes to know before the update:**
 
-- A wrong `CC_LOG_LEVEL` ends the start with exit 78. It counted as `info` before. Allowed are `error`, `warn` and `info`, in any case; `debug` does not exist.
-- `STATE_DIR` is a second name of `CC_STATE_DIR`. It was ignored before and now works. When both are set and differ, the start ends with exit 78.
+- A wrong `CC_LOG_LEVEL` ends the start with exit 78. It counted as `info` before. Allowed are `error`, `warn` and `info`, in any case; `debug`, `trace` or `"info "` with a space end the start. An empty value counts as not set.
+- `STATE_DIR` is a second name of `CC_STATE_DIR`. It was ignored before and now works. When both are set to different paths, the start ends with exit 78. An empty value of either counts as not set.
 - **An output grain that replaces an invalid or missing source grain is sent as valid**, with the last valid corrected picture, for up to `CC_HOLD_MAX_S`. It was flagged invalid before, so readers and mirrors had no picture for it. A reader no longer sees from the flag that a grain was repaired: use `mxl_color_corrector_invalid_grains_total`. Black after `CC_HOLD_MAX_S`, and before the first valid picture, is still flagged invalid.
 - `/livez` answers 503 when the media thread of a channel has not moved for 10 s, so an orchestrator restarts a corrector that hangs. A missing source, registry or browser does not change it.
 - The image tags `X.Y` and `X` are no longer moved. Use the full version.
