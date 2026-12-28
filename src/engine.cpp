@@ -587,7 +587,9 @@ struct Engine::Impl
                 probeDue = 0;
                 lastWrite = 0;
                 writeSeenAt = now;
-                validAt = now;
+                // While a picture is held, its age counts on: CC_HOLD_MAX_S covers the loss and the
+                // invalid grains after it.
+                if (held.empty()) validAt = now;
                 current = format;
                 geo = grainGeometry(format);
                 unsupported = false;
