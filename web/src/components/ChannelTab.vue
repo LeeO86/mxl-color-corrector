@@ -79,7 +79,10 @@ function remove(channel, name) {
           <dt>Processing</dt>
           <dd>{{ modeText(ch) }}</dd>
           <dt>Output flow</dt>
-          <dd><IdCode :id="ch.output_flow" /></dd>
+          <dd>
+            <IdCode :id="ch.output_flow" />
+            <span v-if="!ch.sender_enabled" class="state-tag off" title="the sender's master_enable is false: the output flow is not written">off by NMOS</span>
+          </dd>
           <dt>Grains</dt>
           <dd>{{ ch.grains }}</dd>
         </dl>
