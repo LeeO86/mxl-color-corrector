@@ -28,6 +28,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     && rm -rf /var/lib/apt/lists/* \
     && if ! id -u 1000 >/dev/null 2>&1; then useradd --uid 1000 --create-home cc; fi
 COPY --from=build /usr/local/bin/mxl-color-corrector /usr/local/bin/mxl-cc-pattern /usr/local/bin/mxl-cc-sample /usr/local/bin/
+COPY LICENSE THIRD_PARTY_LICENSES.md /usr/share/doc/mxl-color-corrector/
 USER 1000
 EXPOSE 8140 3292
 LABEL org.opencontainers.image.source="https://github.com/LeeO86/mxl-color-corrector" \

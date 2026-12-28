@@ -21,7 +21,7 @@ MXL `release/v1.1` at `218ddaa0a08c12ffe75fc475ae65aa3d9eef16d7` is fetched by C
 
 ## Settings
 
-Environment overrides `CC_CONFIG_FILE`, which overrides the defaults. Unknown environment variables are ignored. All settings are read at the start, so a change needs a restart. An invalid value exits **78** (except `CC_LOG_LEVEL`: an unknown level counts as `info`). State the process writes lives only under `CC_STATE_DIR` (default `/config`): `state.json` (corrections and presets) and `routes.json` (receiver connections). Save both to move an instance. There are no secrets.
+Environment overrides `CC_CONFIG_FILE`, which overrides the defaults. Unknown environment variables are ignored. All settings are read at the start, so a change needs a restart. An invalid value exits **78** and names the setting. Yes/no settings take `true`/`false`, `1`/`0`, `yes`/`no` and `on`/`off` in any case. State the process writes lives only under `CC_STATE_DIR` (default `/config`): `state.json` (corrections and presets) and `routes.json` (receiver connections). Save both to move an instance. There are no secrets.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -32,9 +32,9 @@ Environment overrides `CC_CONFIG_FILE`, which overrides the defaults. Unknown en
 | `CC_PREVIEW_FPS` | `4` | Thumbnail rate, 1–30 |
 | `CC_HOLD_MAX_S` | `10` | Seconds a channel holds its last picture while its source is gone or stalled; then black grains flagged invalid (state `no_signal`). `0` holds forever ([Source gone, stalled or re-created](#source-gone-stalled-or-re-created)) |
 | `CC_SIMD` | `auto` | CPU code for the colour processing: `auto`, `avx512`, `avx512vl`, `avx2` or `scalar` ([CPU code](#cpu-code-cc_simd)) |
-| `CC_LOG_LEVEL` | `info` | `error`, `warn`, `info` |
+| `CC_LOG_LEVEL` | `info` | `error`, `warn` or `info` |
 | `CC_CONFIG_FILE` | unset | JSON object of the keys in this table |
-| `CC_STATE_DIR` | `/config` | Writable state directory |
+| `CC_STATE_DIR` | `/config` | Writable state directory. `STATE_DIR` is a second name; both set to different values exit 78 |
 | `MXL_DOMAIN_SCAN_PATH` | `/Volumes/mxl` | Parent of domain directories, mirrors included |
 | `MXL_OUTPUT_DOMAIN_DIR` | `/Volumes/mxl/cc-<8 hex>` | This function's domain directory |
 | `MXL_OUTPUT_DOMAIN_ID` | UUIDv5 of `NMOS_SEED` | This function's domain id |
@@ -79,6 +79,7 @@ Two instances on one host need distinct `WEB_PORT` and `NMOS_PORT`. A port that 
 
 - `GET /livez`, `GET /readyz`, `GET /metrics`, `GET /statusz`
 - `/readyz` answers JSON: `{"status": "ok", "nmos_registered": true, "timing_trusted": true}`. It is 200 once the process serves and, with a registry, the node was registered at least once since the start; before that it is 503 with `status` `starting` or `not registered`. It does not wait for a source. A registry that is lost later changes only `nmos_registered`, not the code.
+- `/livez` is 200 while the process answers and its media threads move. It is 503 when a channel's thread has not moved for 10 s; the body and the log (`media_thread_stuck`) name the thread. A missing source, registry or browser never changes it, nor does the start or a stop.
 - `GET /api/v1/channels`, `GET/PATCH /api/v1/channels/{n}/controls`
 - `POST /api/v1/channels/{n}/bypass`, `/ab`, `/reset`
 - Presets: `GET/POST /api/v1/channels/{n}/presets`, `POST …/{name}/recall`, `DELETE …/{name}`, and the same under `/api/v1/presets` for every channel
@@ -105,6 +106,8 @@ It works without Linux capabilities (`--cap-drop ALL --security-opt no-new-privi
 - **CPU:** see [CPU code](#cpu-code-cc_simd); a channel with neutral controls takes 0.16 cores at 1080p50 (Xeon Gold 6136).
 - **Time:** the media clock is the host's TAI clock. When its offset is not 37 s, the corrector logs `timing_untrusted`, shows it in `/readyz` and in the metric `mxl_color_corrector_timing_trusted`, and starts anyway.
 - **Output domain:** a directory whose `domain_def.json` has another id is not touched (exit 78). At the end the domain is removed only when it still has the own id, holds no other domain, and no other process writes a flow in it (a replacement that started early).
+
+The licences of the software inside the image are in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md), also in the image under `/usr/share/doc/mxl-color-corrector/`. After a change of a dependency run `scripts/third_party_licenses.py`. Release images have the full version as tag only; there are no moving tags `X.Y` or `X`.
 
 ## Source gone, stalled or re-created
 

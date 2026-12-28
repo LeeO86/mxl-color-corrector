@@ -1,8 +1,8 @@
 # Conformance with the media function contract
 
-State: version 1.3.0, contract version 1.0 (27 December 2026). "Lab" means checked by hand with this code on one x86-64 host without a real replication agent. Requirements for the platform (PLT) are not listed.
+State: version 1.3.0 and the unreleased changes, contract version 1.0 (27 December 2026). "Lab" means checked by hand with this code on one x86-64 host without a real replication agent. Requirements for the platform (PLT) are not listed.
 
-Gaps: NMOS-1, NMOS-2, NMOS-26, HLT-2 (one part), CFG-4 (one setting), WID-8, REL-6, REL-8, REL-9 (and so CON-1).
+Gaps: NMOS-1, NMOS-2, NMOS-26, HLT-2 (one part), WID-8, REL-8, REL-9 (and so CON-1).
 
 ## 1. Conformance
 
@@ -20,9 +20,9 @@ Gaps: NMOS-1, NMOS-2, NMOS-26, HLT-2 (one part), CFG-4 (one setting), WID-8, REL
 | CFG-1 | met | `src/config.cpp`, `CC_CONFIG_FILE` |
 | CFG-2 | met | `lookup()` in `src/config.cpp`; `tests/unit/test_config.cpp` |
 | CFG-3 | met | Only the known names are read from the environment |
-| CFG-4 | gap | Lab: `CC_CHANNELS=0` and a host name as address → exit 78 with the name of the setting. But an unknown `CC_LOG_LEVEL` counts as `info` |
+| CFG-4 | met | Exit 78 with the name of the setting; `tests/integration/startup.py`, `tests/unit/test_config.cpp` |
 | CFG-5 | met | README "Settings" |
-| CFG-6 | met | All names of Annex A that apply; the state directory keeps its older name `CC_STATE_DIR` |
+| CFG-6 | met | All names of Annex A that apply; `STATE_DIR` is a second name of `CC_STATE_DIR` |
 | CFG-7 | not applicable | The function has no secrets |
 | CFG-8 | met | No outgoing connections except the NMOS registry; proxy variables are not read |
 | CFG-9 | met | State holds no identity, address or port; the import does not change settings |
@@ -33,7 +33,7 @@ Gaps: NMOS-1, NMOS-2, NMOS-26, HLT-2 (one part), CFG-4 (one setting), WID-8, REL
 | --- | --- | --- |
 | MXL-1 | met | `findDomain()` in `src/mxl_source.cpp`, looked up at every open: of several directories with one id, the one with the live flow; `tests/mxl/test_flow_reopen.cpp`, lab. Live means that the newest grain is less than 500 ms behind TAI, so a source that indexes further behind is not preferred over a dead copy |
 | MXL-2 | met | `openOwn()` in `src/engine.cpp` |
-| MXL-3 | met | `openOwn()`: error log, exit 78, no change and no flow clean-up in that directory |
+| MXL-3 | met | `openOwn()`: error log, exit 78, no change and no flow clean-up in that directory; `tests/integration/startup.py` |
 | MXL-4 | met | Only `MXL_OUTPUT_DOMAIN_DIR` is written, and only with the own id |
 | MXL-5 | met | `openOwn()` writes `domain_def.json` and `options.json` only when they are missing |
 | MXL-6 | met | No `hostIPC` in `deploy/k8s/deployment.yaml` |
@@ -109,7 +109,7 @@ Gaps: NMOS-1, NMOS-2, NMOS-26, HLT-2 (one part), CFG-4 (one setting), WID-8, REL
 
 | Requirement | Status | Evidence or reason |
 | --- | --- | --- |
-| HLT-1 | met | 200 while the process answers, without any external system. A media thread that hangs is not noticed |
+| HLT-1 | met | 200 without any external system; 503 when a media thread has not moved for 10 s; `tests/integration/startup.py` |
 | HLT-2 | gap | Met for API and registration (`lifecycle.py`). But a channel has no output flow on disk before its first source, because the format follows the source; `/readyz` is 200 then |
 | HLT-3 | met | Sources are not part of it |
 | HLT-4 | met | One thread per connection; `lifecycle.py` with a client that does not read; lab: 1200 idle connections on the web port and on the NMOS port (limit 1024 open files), both ports and the probes answer. Not tested on a fully loaded host |
@@ -236,12 +236,12 @@ Gaps: NMOS-1, NMOS-2, NMOS-26, HLT-2 (one part), CFG-4 (one setting), WID-8, REL
 
 | Requirement | Status | Evidence or reason |
 | --- | --- | --- |
-| REL-1 | met | `.github/workflows/publish.yml` never pushes a release tag twice |
+| REL-1 | met | `.github/workflows/publish.yml` never pushes a release tag twice, and no moving tags |
 | REL-2 | met | Versions since 1.0.0 |
 | REL-3 | met | `docker/Dockerfile` and `publish.yml` |
-| REL-4 | met | The image build of a tag runs `unit-tests` and `unit-tests-mxl`; the integration tests run in the CI of `main` and of pull requests |
+| REL-4 | met | `publish.yml` builds the image of a tag only after all unit and integration tests of its commit passed |
 | REL-5 | met | `lifecycle.py`: start, ready, SIGTERM, node gone, domain removed, same ids after a restart |
-| REL-6 | gap | README, CHANGELOG, LICENSE and examples are there; the licences of the bundled software (MXL and its libraries, doctest, stb, Vue) are not |
+| REL-6 | met | README, CHANGELOG, LICENSE, examples, `THIRD_PARTY_LICENSES.md` (checked in the CI, and in the image) |
 | REL-7 | met | Tracked files searched on 27 December 2026 |
 | REL-8 | gap | The release notes have the changes and the digest, but not the MXL commit, what the platform has to change, or the rollback |
 | REL-9 | gap | No fixed step for this yet |
