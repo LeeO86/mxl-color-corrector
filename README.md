@@ -34,7 +34,7 @@ Environment overrides `CC_CONFIG_FILE`, which overrides the defaults. Unknown en
 | `CC_SIMD` | `auto` | CPU code for the colour processing: `auto`, `avx512`, `avx512vl`, `avx2` or `scalar` ([CPU code](#cpu-code-cc_simd)) |
 | `CC_LOG_LEVEL` | `info` | `error`, `warn` or `info` |
 | `CC_CONFIG_FILE` | unset | JSON object of the keys in this table |
-| `CC_STATE_DIR` | `/config` | Writable state directory. `STATE_DIR` is a second name; both set to different values exit 78 |
+| `CC_STATE_DIR` | `/config` | Writable state directory. `STATE_DIR` is a second name; both set to different paths exit 78, an empty value is not set |
 | `MXL_DOMAIN_SCAN_PATH` | `/Volumes/mxl` | Parent of domain directories, mirrors included |
 | `MXL_OUTPUT_DOMAIN_DIR` | `/Volumes/mxl/cc-<8 hex>` | This function's domain directory |
 | `MXL_OUTPUT_DOMAIN_ID` | UUIDv5 of `NMOS_SEED` | This function's domain id |

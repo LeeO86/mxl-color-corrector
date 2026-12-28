@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <unistd.h>
@@ -168,8 +169,16 @@ std::vector<std::pair<std::string, std::string>> settingValues(Config const& cfg
         {"WIDGET_FRAME_ANCESTORS", cfg.widgetFrameAncestors}, {"SHUTDOWN_TIMEOUT_S", std::to_string(cfg.shutdownTimeoutS)}};
 }
 
-Config loadConfig(std::map<std::string, std::string> const& env, std::map<std::string, std::string> const& file)
+Config loadConfig(std::map<std::string, std::string> env, std::map<std::string, std::string> file)
 {
+    // Empty is not set for these: a compose file writes ${VAR:-} this way.
+    for (auto* values : {&env, &file})
+    {
+        for (char const* key : {"CC_LOG_LEVEL", "CC_STATE_DIR", "STATE_DIR"})
+        {
+            if (auto const it = values->find(key); it != values->end() && it->second.empty()) values->erase(it);
+        }
+    }
     for (auto const& [key, _] : file)
     {
         if (!knownSetting(key))
@@ -257,7 +266,8 @@ Config loadConfig(std::map<std::string, std::string> const& env, std::map<std::s
         throw ConfigError("NMOS_SEED is empty");
     }
     cfg.stateDir = lookup(env, file, "CC_STATE_DIR", lookup(env, file, "STATE_DIR", "/config"));
-    if (provided(env, file, "STATE_DIR") && lookup(env, file, "STATE_DIR", "") != cfg.stateDir)
+    auto const path = [](std::string const& text) { return (std::filesystem::path(text) / "").lexically_normal(); }; // the same with and without a last /
+    if (provided(env, file, "STATE_DIR") && path(lookup(env, file, "STATE_DIR", "")) != path(cfg.stateDir))
     {
         throw ConfigError("CC_STATE_DIR and STATE_DIR are two names of one setting and have different values");
     }

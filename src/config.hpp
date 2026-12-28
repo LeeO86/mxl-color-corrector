@@ -68,7 +68,7 @@ struct Config
 [[nodiscard]] bool knownSetting(std::string const& key);
 // Every setting with its effective value, in the order of the README table.
 [[nodiscard]] std::vector<std::pair<std::string, std::string>> settingValues(Config const& cfg);
-[[nodiscard]] Config loadConfig(std::map<std::string, std::string> const& env, std::map<std::string, std::string> const& file);
+[[nodiscard]] Config loadConfig(std::map<std::string, std::string> env, std::map<std::string, std::string> file);
 [[nodiscard]] Config loadConfigFromEnv(std::map<std::string, std::string> const& env);
 
 } // namespace cc
