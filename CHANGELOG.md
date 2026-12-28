@@ -1,39 +1,44 @@
 # Changelog
 
-## [Unreleased]
+## 1.3.0
 
-### Fixed
+Invalid source grains no longer show an old picture, a slow browser no longer disturbs the output, and a source that moves is found again. No setting was added, removed or got a new default.
 
-- **A request with very deep JSON could end the process.** This was possible on the web port and on the NMOS port. JSON nested more than 64 levels deep is now refused with 400.
-- **An invalid or missing source grain no longer puts an old picture on the output.** When a source skips a grain (a gateway with packet loss), MXL marks it invalid but leaves the picture that was in that place of the ring before. The corrector copied that picture to the output, uncorrected and with all slices marked valid: up to a whole ring old (20 grains in the test). Readers that do not look at the invalid flag showed the picture jumping back. Now such an output grain shows the last valid corrected picture. It is still flagged invalid, as before.
-- **The hold works after an invalid grain.** When a source stopped and its last grain was invalid, the held output was flagged invalid from the start, so readers saw no signal at once instead of the held picture for `CC_HOLD_MAX_S`. The same happened when a gap in the output was filled. Both now repeat the last valid picture.
-- **A slow browser no longer disturbs the picture.** When a control was changed while a UI client did not read its WebSocket, the change was sent to that client while the channel waited for the same lock (up to 1 s per client). In the lab, with six such clients, the output stood for 0.3 to 0.4 s and 44 to 75 grains were late; now none. Channels read their correction and their route under locks of their own.
-- A config import with a wrong route is refused without clearing the existing routes.
-- A source that sends only invalid grains for `CC_HOLD_MAX_S` now gives black and the state `no_signal`. The state stayed `running` before. When the source was gone before, the time counts from the loss.
-- **A source that moves to another directory with the same domain id is found.** This happens when a source moves between hosts: the origin's directory and its mirror have one id. The corrector kept the files that nobody wrote any more and held the picture for ever. Now it looks every second while nothing is written, and at every open, and takes the directory with the live flow (newest grain less than 500 ms old; log `mxl_flow_recreated` with `reason=flow_moved`, counted in `flow_reopens_total`).
-- **Flow files copied by another tool no longer cause a re-open loop.** MXL calls a copied data file invalid at every read, so the channel opened it about 24 times per second. The same files are now opened again only every 2 s; a new flow is still read at once. Files that nobody writes also no longer make the output flow start again in their old timing (`mxl_output_recreated`): that needs a source that is really written.
-- `/readyz` no longer goes back to 503 when the registry is lost. It is 200 once the node was registered at least once since the start.
-- The registry shows an activation or a new output format at once, not at the next update (up to 5 s later).
-- A stop with a registry that does not answer took 15 to 17 s, more than `SHUTDOWN_TIMEOUT_S`. Now it takes under 5 s.
-- A refused receiver PATCH leaves `/staged` as it was. Activation modes other than `activate_immediate` answer 400; they were accepted and ignored before.
-- A full state volume no longer destroys `state.json` or `routes.json`: they are written to a temporary file, synced and renamed.
-- `/metrics` had a `# TYPE` line per channel for the histograms; now one per metric.
-- **A stopping corrector removed the output domain of its replacement.** With `MXL_CLEANUP_ON_EXIT=true` and two correctors with the same settings for a moment (the new one started before the old one had ended), the one that stopped deleted the domain the other one was writing into. The domain now stays while another process writes a flow in it (log `domain_cleanup_skipped`). A domain that was removed while no flow was written is made again before the next flow.
-- `MXL_CLEANUP_ON_EXIT` checks the domain id again just before the removal, and keeps a directory that holds another domain.
-- A widget says "Connection lost" and is locked while the server does not answer. It showed the old state as if it were current.
-
-### Added
-
-- Metric `mxl_color_corrector_invalid_grains_total{channel,cause}`: source grains without a picture, `flagged` by the writer or `missing`. The status shows the sum as `invalid_grains`. They were not counted before.
-- Test `tests/integration/invalid_source.py`; `mxl-cc-pattern` has `--grains` and `--stamp`, `mxl-cc-sample` has `--follow`.
-- Metrics `mxl_color_corrector_build_info{version,mxl_revision}`, `mxl_color_corrector_timing_trusted` and, with a registry, `mxl_color_corrector_nmos_registered`.
-- At the start the corrector checks the host's TAI offset (37 s) and logs `timing_untrusted` when it is wrong.
-- [docs/contract-conformance.md](docs/contract-conformance.md): how far the corrector meets the media function contract.
-- The release workflow checks a tag against the version, the CHANGELOG and the deploy files, never pushes a version twice, and creates the GitHub release.
+**Update from 1.2.5 or older:** with `MXL_CLEANUP_ON_EXIT=true`, stop the old corrector before the new one starts. The old version removes the output domain when it stops, also when the new one already writes into it.
 
 ### Changed
 
-- `/readyz` answers JSON (`status`, `nmos_registered`, `timing_trusted`) instead of the text `ok`. The status codes are the same.
+- `/readyz` stays 200 when the registry is lost after the node was registered once. To see a lost registry, use the new metric `mxl_color_corrector_nmos_registered`.
+- `/readyz` answers JSON (`status`, `nmos_registered`, `timing_trusted`) instead of the text `ok`.
+- An output grain without a valid source picture shows the last valid corrected picture. It is still flagged invalid, as before.
+- A source that sends only invalid grains for `CC_HOLD_MAX_S` gives black and the state `no_signal`; the state stayed `running` before. When the source was gone before, the time counts from the loss.
+- Receiver activation modes other than `activate_immediate` answer 400; they were accepted and ignored before.
+- `MXL_CLEANUP_ON_EXIT` keeps the output domain while another process writes a flow in it (log `domain_cleanup_skipped`), when the domain id is not the own one, and when the directory holds another domain.
+- A widget says "Connection lost" and is locked while the server does not answer. It showed the old state as if it were current.
+
+### Fixed
+
+- **An invalid or missing source grain no longer puts an old picture on the output.** When a source skips a grain, MXL marks it invalid but leaves an older picture in its place. The corrector copied that picture, uncorrected, and the output jumped back for readers that do not look at the flag.
+- **The hold works after an invalid grain.** When the last grain of a source was invalid, the held output was flagged invalid from the start, so readers saw no signal at once instead of the held picture for `CC_HOLD_MAX_S`. The same happened when a gap in the output was filled.
+- **A slow browser no longer disturbs the picture.** A control change was sent to slow UI clients while the channel waited for the same lock, which could make output grains late.
+- **A source that moves to another directory with the same domain id is found** (origin and mirror on one host). The corrector held the picture for ever. Now it looks every second while nothing is written and takes the directory with the live flow (log `mxl_flow_recreated` with `reason=flow_moved`, counted in `flow_reopens_total`).
+- Flow files copied by another tool no longer cause a re-open loop: the same files are opened again only every 2 s. A new flow is still read at once.
+- An output domain that was removed while no flow was written is made again before the next flow.
+- A malformed request is refused with 400, on the web port and on the NMOS port.
+- A config import with a wrong route is refused without clearing the existing routes. A refused receiver PATCH leaves `/staged` as it was.
+- The registry shows an activation or a new output format at once, not up to 5 s later.
+- A stop with a registry that does not answer takes under 5 s (was 15 to 17 s, more than `SHUTDOWN_TIMEOUT_S`).
+- A full state volume no longer destroys `state.json` or `routes.json`.
+- `/metrics` has one `# TYPE` line per histogram, not one per channel.
+
+### Added
+
+- Metric `mxl_color_corrector_invalid_grains_total{channel,cause}`: source grains without a picture, `flagged` by the writer or `missing`. The status shows the sum as `invalid_grains`.
+- Metrics `mxl_color_corrector_build_info{version,mxl_revision}`, `mxl_color_corrector_timing_trusted` and, with a registry, `mxl_color_corrector_nmos_registered`.
+- At the start the corrector checks the host's TAI offset (37 s) and logs `timing_untrusted` when it is wrong.
+- [docs/contract-conformance.md](https://github.com/LeeO86/mxl-color-corrector/blob/v1.3.0/docs/contract-conformance.md): how far the corrector meets the media function contract.
+- Test tools: `mxl-cc-pattern` has `--grains` and `--stamp`, `mxl-cc-sample` has `--follow`.
+- The release workflow checks a tag against the version, the CHANGELOG and the deploy files, never pushes a version twice, and creates the GitHub release.
 
 ## 1.2.5
 
