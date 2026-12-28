@@ -328,7 +328,15 @@ https://github.com/LeeO86/mxl-multiviewer/blob/main/docs/mxl-interlaced.md
 - One Node, one Device ("MXL Color Corrector"); deterministic UUIDv5 IDs.
 - Per channel: one video **receiver** (BCP-007-03, `video/v210`) and one video
   **sender** with IS-04 Source and Flow, grouped by group hint
-  `<channel label>:Video`.
+  `<channel label>:Video`; the receiver has the role `Video In` (a role is there only once per
+  group, BCP-002-01).
+- IS-05 v1.1 and v1.2, single and bulk, immediate and scheduled activations. A PATCH is checked
+  whole; a refused one (400, or 423 while an activation is scheduled) changes nothing.
+- The sender's `master_enable: false` releases the channel's flow writer, so the flow leaves the
+  domain. Reader, processing, preview and hold go on into two grains of memory; `true` writes the
+  same flow id again from the next grain. Kept in `routes.json` (`sender_master_enable`, only when false).
+- The registry gets the resources as the Node API shows them, and again only when one changed
+  (its `version`). A flow id that is gone is deleted there. A 404 to the heartbeat registers all again.
 - Receiver activations are accepted even if the domain or flow does not exist yet
   (`waiting`, retry with backoff); the IS-04 `subscription` is updated. A source flow
   re-created under the same id is re-opened without an activation (§5.3).
@@ -438,7 +446,8 @@ output slice commit), `processing_seconds` (histogram per grain),
 same id, §5.3; 1.2.1); `channel_state` has the states `holding` and `no_signal` (1.2.1) and
 `unsupported` (1.2.3); `unsupported_grains_total` (grains skipped because they do not match the
 flow's format, §5.4; 1.2.3); `invalid_grains_total` (label `cause`: `flagged` or `missing`, §5.3);
-`build_info` (labels `version`, `mxl_revision`), `timing_trusted`, `nmos_registered` (only with a registry);
+`build_info` (labels `version`, `mxl_revision`), `timing_trusted`, `nmos_registered` (only with a registry),
+`sender_enabled` (label `sender`, the sender's `master_enable`);
 process CPU. Grafana dashboard in `deploy/grafana/`.
 
 ---
@@ -492,7 +501,9 @@ process CPU. Grafana dashboard in `deploy/grafana/`.
   grains; every output grain is complete, an invalid one shows the last valid picture, both causes
   are counted; the hold after an invalid last grain is valid; only invalid grains give black and
   `no_signal`.
-- NMOS conformance: AMWA IS-04-01, IS-05-01, IS-05-02, BCP-007-03-01.
+- NMOS conformance: AMWA IS-04-01, IS-05-01, IS-05-02, BCP-007-03-01 (by hand, IS-05 v1.2: no failure).
+  `tests/integration/sender_enable.py`: the sender off and on with readers attached, over a restart,
+  over a format change and while the source is gone.
 - Performance (documented): channels per Precision 3930 core at 1080p50 and
   2160p50, with and without RGB gamut clip.
 

@@ -90,7 +90,11 @@ Two instances on one host need distinct `WEB_PORT` and `NMOS_PORT`. A port that 
 - `GET /api/v1/status` (also `/statusz`): `version`, `mxl_revision`, `label`, `simd` ([CPU code](#cpu-code-cc_simd)), the channels and the NMOS summary
 - `WS /api/v1/events`
 - `GET /widgets`, `GET /widget/controls?channel=<n>`, `GET /widget/bypass?channel=<n>` (with `&theme=dark|light|transparent`), see [Widgets](#widgets)
-- IS-04 `/x-nmos/node/v1.3/` and IS-05 `/x-nmos/connection/v1.1/single/` on `NMOS_PORT`, and on `WEB_PORT` for the UI's activation form; the device lists the IS-05 control `urn:x-nmos:control:sr-ctrl/v1.1` with href `http://NMOS_HOST_ADDRESS:NMOS_PORT/x-nmos/connection/v1.1/`
+- IS-04 `/x-nmos/node/v1.3/` and IS-05 `/x-nmos/connection/v1.1/` and `v1.2/` (`single` and `bulk`) on `NMOS_PORT`, and on `WEB_PORT` for the UI's activation form; the device lists the IS-05 controls `urn:x-nmos:control:sr-ctrl/v1.1` and `/v1.2` with href `http://NMOS_HOST_ADDRESS:NMOS_PORT/x-nmos/connection/<version>/`
+
+**Switch an output off with NMOS.** A PATCH with `master_enable: false` on a sender stops writing the channel's output flow, and the flow leaves the domain. The channel goes on reading and correcting (state, controls and preview), the other channels are not touched, and sender, flow and source stay in NMOS. `master_enable: true` writes the same flow id again with the next grain. The state is kept over a restart (`routes.json`) and shown as `sender_enabled` in the status, in the UI ("output off by NMOS") and in the metric `mxl_color_corrector_sender_enabled{sender}` (`sender` is the channel number).
+
+A PATCH with an unknown or wrong parameter is refused with 400 and changes nothing. Activations can be immediate or scheduled (absolute, relative). A receiver refuses `auto`: it does not know which flow you mean.
 
 Import replaces the channels, presets and IS-05 routes; a document that is refused (400) changes nothing. It is not refused while on air: the picture changes at once. The `settings` object in an export is a snapshot for `production-export`; import does not change ports or identity, which stay on the environment. There is nothing secret to omit.
 
