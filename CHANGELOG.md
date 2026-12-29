@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased]
+
+**Changes to know before the update:**
+
+- A wrong `CC_LOG_LEVEL` ends the start with exit 78. It counted as `info` before. Allowed are `error`, `warn` and `info`, in any case; `debug`, `trace` or `"info "` with a space end the start. An empty value counts as not set.
+- `STATE_DIR` is a second name of `CC_STATE_DIR`. It was ignored before and now works. When both are set to different paths, the start ends with exit 78. An empty value of either counts as not set.
+- `/livez` answers 503 when the media thread of a channel has not moved for 10 s, so an orchestrator restarts a corrector that hangs. A missing source, registry or browser does not change it.
+- The image tags `X.Y` and `X` are no longer moved. Use the full version.
+
+### Added
+
+- Yes/no settings take `true`/`false`, `1`/`0`, `yes`/`no` and `on`/`off` in any case (only lower case before). Other words end the start with exit 78 as before.
+- [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md): the software inside the image with its licences, also in the image under `/usr/share/doc/mxl-color-corrector/`.
+- The release workflow builds the image of a tag only after all unit and integration tests of its commit passed.
+
 ## 1.3.0
 
 Invalid source grains no longer show an old picture, a slow browser no longer disturbs the output, and a source that moves is found again. No setting was added, removed or got a new default.

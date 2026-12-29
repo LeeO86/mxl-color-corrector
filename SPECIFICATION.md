@@ -415,17 +415,17 @@ Env > JSON file (`CC_CONFIG_FILE`) > defaults; invalid configuration exits 78.
 | `NMOS_TAGS` | empty JSON object |
 | `NMOS_HOST_ADDRESS` | first non-loopback IPv4; `HOST_ID` is an alias when it is an IP literal |
 | `WEB_PORT` | 8140 |
-| `CC_STATE_DIR` | `/config` |
+| `CC_STATE_DIR` (or `STATE_DIR`) | `/config` |
 | `CC_PREVIEW_FPS` | 4 |
 | `CC_HOLD_MAX_S` | 10 (s a channel holds its last picture while the source is gone or stalled, then black flagged invalid; 0 holds forever; §5.3) |
 | `CC_SIMD` | `auto` (`avx512`, `avx512vl`, `avx2`, `scalar`; see the README) |
 | `SHUTDOWN_TIMEOUT_S` | 10 |
 | `WIDGET_FRAME_ANCESTORS` | `'self'` (§7.1) |
-| `CC_LOG_LEVEL` | `info` |
+| `CC_LOG_LEVEL` | `info` (`error`, `warn`; anything else exits 78) |
 | `CC_CONFIG_FILE` | unset |
 | `HOST_ID` | hostname; label alias, and address alias only when it is an IP literal |
 
-`/readyz` is 200 when the process is serving and, if `NMOS_REGISTRY_ADDRESS` is set, the node was visible on the Query API at least once since the start. The JSON body and the metric `nmos_registered` show a registry that is lost later. `/livez` is process liveness. SIGTERM deregisters the node, releases MXL readers and writers, removes the output domain when `MXL_CLEANUP_ON_EXIT=true` and no other process writes a flow in it, and exits 143. `GET/POST /api/v1/config/export` and `/import` round-trip channels, presets and IS-05 routes. There are no secrets in this function.
+`/readyz` is 200 when the process is serving and, if `NMOS_REGISTRY_ADDRESS` is set, the node was visible on the Query API at least once since the start. The JSON body and the metric `nmos_registered` show a registry that is lost later. `/livez` is 200 while the process answers, and 503 when the media thread of a channel has not moved for 10 s (never because of a source or the registry, nor during a start or a stop). SIGTERM deregisters the node, releases MXL readers and writers, removes the output domain when `MXL_CLEANUP_ON_EXIT=true` and no other process writes a flow in it, and exits 143. `GET/POST /api/v1/config/export` and `/import` round-trip channels, presets and IS-05 routes. There are no secrets in this function.
 
 ---
 

@@ -5,6 +5,7 @@
 #include "mode.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <fstream>
 #include <sstream>
 #include <unistd.h>
@@ -21,6 +22,11 @@ char const* stateName(int state)
     if (state == 4) return "no_signal";
     if (state == 5) return "unsupported";
     return "waiting";
+}
+
+std::int64_t steadyNs()
+{
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 } // namespace
 
@@ -88,7 +94,28 @@ double ClipWindow::ratio(double now) const
 RuntimeBoard::RuntimeBoard(int channels)
     : channels_(static_cast<std::size_t>(std::max(channels, 0)))
     , clips_(channels_.size())
+    , beats_(channels_.size())
 {
+}
+
+void RuntimeBoard::beat(int channel)
+{
+    if (channel < 1 || channel > static_cast<int>(beats_.size())) return;
+    beats_[static_cast<std::size_t>(channel - 1)].store(steadyNs(), std::memory_order_relaxed);
+}
+
+std::string RuntimeBoard::stuckThreads(double seconds) const
+{
+    std::string names;
+    if (!watch_.load()) return names;
+    for (std::size_t i = 0; i < beats_.size(); ++i)
+    {
+        // The beat first: one that comes between the two reads must not look old.
+        auto const at = beats_[i].load(std::memory_order_relaxed);
+        if (at == 0 || static_cast<double>(steadyNs() - at) * 1e-9 <= seconds) continue;
+        names += (names.empty() ? "cc-ch" : ", cc-ch") + std::to_string(i + 1);
+    }
+    return names;
 }
 
 void RuntimeBoard::setState(int channel, int state, int sliceMode, int fallback)

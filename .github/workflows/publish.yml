@@ -7,12 +7,23 @@ on:
   # A git-<sha> image of any branch, e.g. for a lab test of a pull request.
   workflow_dispatch:
 
+# One run at a time per branch or tag, so two runs of one tag cannot both find its image missing.
+concurrency:
+  group: publish-${{ github.ref }}
+
 permissions:
   contents: read
   packages: write
 
 jobs:
+  # The image of a release is built only after all unit and integration tests of the tag's commit passed.
+  test:
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/ci.yml
+
   image:
+    needs: test
+    if: ${{ !cancelled() && (needs.test.result == 'success' || (needs.test.result == 'skipped' && !startsWith(github.ref, 'refs/tags/v'))) }}
     runs-on: ubuntu-24.04
     outputs:
       digest: ${{ steps.build.outputs.digest }}
@@ -44,13 +55,14 @@ jobs:
                 exit 1
               fi
             done
-            if docker buildx imagetools inspect "${image}:${ver}" >/dev/null 2>&1; then
+            if found="$(docker buildx imagetools inspect "${image}:${ver}" 2>&1)"; then
               echo "::error::${image}:${ver} already exists; a release tag is never moved (tag a new version instead)"
               exit 1
+            elif ! grep -qF "${image}:${ver}: not found" <<< "$found"; then
+              echo "::error::cannot tell whether ${image}:${ver} exists: ${found}"
+              exit 1
             fi
-            major="${ver%%.*}"
-            minor="${ver%.*}"
-            echo "list=${image}:${ver},${image}:${minor},${image}:${major}" >> "$GITHUB_OUTPUT"
+            echo "list=${image}:${ver}" >> "$GITHUB_OUTPUT"
             echo "version=${ver}" >> "$GITHUB_OUTPUT"
           elif [[ "${GITHUB_REF}" == refs/heads/main ]]; then
             echo "list=${image}:git-${sha7},${image}:nightly-dev" >> "$GITHUB_OUTPUT"
@@ -74,7 +86,8 @@ jobs:
             io.dmf.mxl.revision=218ddaa0a08c12ffe75fc475ae65aa3d9eef16d7
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Without !cancelled() a job is skipped when one before its needs was.
+    if: ${{ !cancelled() && needs.image.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
     needs: image
     runs-on: ubuntu-24.04
     permissions:

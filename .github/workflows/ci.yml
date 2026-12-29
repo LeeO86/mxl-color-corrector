@@ -1,8 +1,11 @@
 name: CI
 
 on:
+  # A tag is tested by publish.yml, which calls this workflow.
   push:
+    branches: ["**"]
   pull_request:
+  workflow_call:
 
 jobs:
   build:
@@ -33,6 +36,8 @@ jobs:
         run: ./build/unit-tests
       - name: unit (MXL domain)
         run: ./build/unit-tests-mxl
+      - name: licence file is up to date
+        run: python3 scripts/third_party_licenses.py --check
       - name: bench (this tree, then main on the same runner)
         run: |
           ./build/mxl-cc-bench
@@ -48,6 +53,10 @@ jobs:
           CC_BUILD: build
       - name: lifecycle
         run: python3 tests/integration/lifecycle.py
+        env:
+          CC_BUILD: build
+      - name: wrong settings, hanging media thread
+        run: python3 tests/integration/startup.py
         env:
           CC_BUILD: build
       - name: re-created source flow

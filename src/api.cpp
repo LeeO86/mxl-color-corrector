@@ -281,8 +281,10 @@ void dispatchHttp(Services const& services, HttpRequest const& req, HttpResponse
     }
     if (path == "/livez")
     {
+        auto const stuck = services.runtime->stuckThreads(services.stuckAfterS);
+        res.status = stuck.empty() ? 200 : 503;
         res.contentType = "text/plain";
-        res.body = "ok\n";
+        res.body = stuck.empty() ? "ok\n" : "media thread " + stuck + " has not moved for " + std::to_string(static_cast<int>(services.stuckAfterS)) + " s\n";
         return;
     }
     if (path == "/readyz")
