@@ -1,6 +1,6 @@
 # Conformance with the media function contract
 
-State: version 1.3.0 and the unreleased changes, contract version 1.0 (27 December 2026). "Lab" means checked by hand with this code on one x86-64 host without a real replication agent. Requirements for the platform (PLT) are not listed.
+State: version 1.4.0, contract version 1.0 (27 December 2026). "Lab" means checked by hand with this code on one x86-64 host without a real replication agent. Requirements for the platform (PLT) are not listed.
 
 Gaps: WID-8, REL-8, REL-9 (and so CON-1).
 

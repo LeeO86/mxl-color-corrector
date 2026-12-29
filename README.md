@@ -102,7 +102,7 @@ Import replaces the channels, presets and IS-05 routes; a document that is refus
 
 ## Platform
 
-The image is `ghcr.io/leeo86/mxl-color-corrector:1.3.0`, uid 1000, pod network, MXL root hostPath `/Volumes/mxl`, writable `/config`. `deploy/k8s/deployment.yaml` sets `NMOS_HOST_ADDRESS` from `status.podIP`, `MXL_CLEANUP_ON_EXIT=true`, and `terminationGracePeriodSeconds: 20`. `production-down` should SIGTERM and then see the node and this instance's domain disappear.
+The image is `ghcr.io/leeo86/mxl-color-corrector:1.4.0`, uid 1000, pod network, MXL root hostPath `/Volumes/mxl`, writable `/config`. `deploy/k8s/deployment.yaml` sets `NMOS_HOST_ADDRESS` from `status.podIP`, `MXL_CLEANUP_ON_EXIT=true`, and `terminationGracePeriodSeconds: 20`. `production-down` should SIGTERM and then see the node and this instance's domain disappear.
 
 It works without Linux capabilities (`--cap-drop ALL --security-opt no-new-privileges`) and with a read-only root file system. It writes only the output domain and `CC_STATE_DIR`; it needs no temporary directory and no GPU.
 
