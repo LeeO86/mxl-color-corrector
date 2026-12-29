@@ -116,6 +116,7 @@ jobs:
       - name: CPU and auto level under SDE
         run: $SDE_PATH/sde64 -${{ matrix.chip }} -- ./build/mxl-cc-bench cpu
       - name: unit tests under SDE
+        timeout-minutes: 30
         run: |
           if [ "${{ matrix.chip }}" != hsw ]; then export CC_TEST_REQUIRE_AVX512=1; fi
           $SDE_PATH/sde64 -${{ matrix.chip }} -- ./build/unit-tests

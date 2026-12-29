@@ -3,18 +3,22 @@
 #include "util/atomic_file.hpp"
 #include "version.hpp"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <map>
 #include <mutex>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sstream>
+#include <sys/inotify.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <thread>
@@ -602,29 +606,42 @@ TEST_CASE("nmos: a state volume that hangs holds no media thread, and the last a
     };
     std::string const first = "11111111-1111-4111-8111-111111111111";
     std::string const last = "22222222-2222-4222-8222-222222222222";
-    // The write waits in open() until somebody reads the FIFO.
+    // The write waits in write() while the FIFO is full. Not in open(): Intel SDE stops every thread then.
     auto const fifo = (node.temp.path / "routes.json.tmp").string();
     REQUIRE(::mkfifo(fifo.c_str(), 0600) == 0);
-    std::thread one([&] { route(first); });
-    CHECK(waitFor([&] { return node.nmos.route(1).flowId == first; }));
+    int const pipe = ::open(fifo.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
+    REQUIRE(pipe >= 0);
+    std::array<char, 4096> page{};
+    while (::write(pipe, page.data(), page.size()) > 0) {}
+    int const opens = ::inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    REQUIRE(::inotify_add_watch(opens, fifo.c_str(), IN_OPEN) >= 0);
+
+    int const limit = 20'000; // only used up by a failure
+    std::atomic<int> done{0};
     std::atomic<bool> opened{false};
+    std::thread one([&] { route(first); ++done; });
+    // From here on the first write has its text, so the second activation needs a write of its own.
+    pollfd event{opens, POLLIN, 0};
+    CHECK(::poll(&event, 1, limit) == 1);
     std::thread media([&] {
         OutputFormat format;
         format.flowId = "33333333-3333-4333-8333-333333333333";
         node.nmos.setOutput(1, format);
         opened = true;
+        ++done;
     });
-    CHECK(waitFor([&] { return opened.load(); }));
-    std::thread two([&] { route(last); });
-    CHECK(waitFor([&] { return node.nmos.route(1).flowId == last; }));
-    {
-        std::ifstream in(fifo);
-        std::stringstream text;
-        text << in.rdbuf();
-    }
+    CHECK(waitFor([&] { return opened.load(); }, limit));
+    std::thread two([&] { route(last); ++done; });
+    CHECK(waitFor([&] { return node.nmos.route(1).flowId == last; }, limit));
+    CHECK(done == 1); // both activations still wait for the volume
+    while (::read(pipe, page.data(), page.size()) > 0) {}
+    REQUIRE(waitFor([&] { return done == 3; }, limit)); // a dead lock ends the run here
     one.join();
     two.join();
     media.join();
+    ::close(opens);
+    ::close(pipe);
+    REQUIRE(std::filesystem::is_regular_file(node.temp.path / "routes.json"));
     NmosNode restarted(TestNode::config(node.temp, {}));
     CHECK(restarted.route(1).flowId == last);
 }
