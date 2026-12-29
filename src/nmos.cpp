@@ -372,7 +372,7 @@ void NmosNode::activate(std::size_t index, bool sender, std::string const& mode,
     port.version = nextVersion();
     publishRoutesUnlocked();
     changed_ = true;
-    persistRoutesUnlocked();
+    routesUnsaved_ = true;
     logInfo(std::string("nmos ") + (sender ? "sender " : "receiver ") + port.id + " activated, master_enable " + (port.active.master ? "true" : "false"));
 }
 
@@ -391,6 +391,13 @@ void NmosNode::activationLoop()
                 if (port.due <= taiNow()) activate(i, sender, port.staged.mode, taiNow());
                 else if (next == 0 || port.due < next) next = port.due;
             }
+        }
+        if (routesUnsaved_)
+        {
+            lock.unlock();
+            saveRoutes();
+            lock.lock();
+            continue; // what came in meanwhile
         }
         // At most a second at a time: the clock can be set in between.
         if (next == 0) scheduled_.wait(lock);
@@ -636,27 +643,34 @@ void NmosNode::loadRoutes()
     }
 }
 
-void NmosNode::persistRoutesUnlocked() const
+// Writes routes.json after a change. Without mu_ during the write: the media threads take it when they open a
+// source, and a volume can hang. The text is made under fileMu_, so the last write has the newest routes.
+void NmosNode::saveRoutes()
 {
     namespace fs = std::filesystem;
+    std::lock_guard file(fileMu_);
+    Json list = Json::array();
+    {
+        std::lock_guard lock(mu_);
+        if (!std::exchange(routesUnsaved_, false)) return; // the writer before had this change too
+        for (std::size_t i = 0; i < channels_.size(); ++i)
+        {
+            auto const& leg = channels_[i].receiver.active;
+            bool const senderOn = channels_[i].sender.active.master;
+            if (senderOn && !leg.master && leg.flowId.empty() && leg.domainId.empty()) continue;
+            Json item = Json::object();
+            item["channel"] = Json::number(static_cast<double>(i + 1));
+            item["master_enable"] = Json::boolean(leg.master);
+            item["mxl_domain_id"] = orNull(leg.domainId);
+            item["mxl_flow_id"] = orNull(leg.flowId);
+            item["sender_id"] = orNull(leg.peerId);
+            if (!senderOn) item["sender_master_enable"] = Json::boolean(false);
+            list.push(std::move(item));
+        }
+    }
     std::error_code ec;
     fs::create_directories(config_.stateDir, ec);
     if (ec) return;
-    Json list = Json::array();
-    for (std::size_t i = 0; i < channels_.size(); ++i)
-    {
-        auto const& leg = channels_[i].receiver.active;
-        bool const senderOn = channels_[i].sender.active.master;
-        if (senderOn && !leg.master && leg.flowId.empty() && leg.domainId.empty()) continue;
-        Json item = Json::object();
-        item["channel"] = Json::number(static_cast<double>(i + 1));
-        item["master_enable"] = Json::boolean(leg.master);
-        item["mxl_domain_id"] = orNull(leg.domainId);
-        item["mxl_flow_id"] = orNull(leg.flowId);
-        item["sender_id"] = orNull(leg.peerId);
-        if (!senderOn) item["sender_master_enable"] = Json::boolean(false);
-        list.push(std::move(item));
-    }
     if (auto const error = writeFileAtomic(config_.stateDir + "/routes.json", list.dump()); !error.empty()) logWarn(error);
 }
 
@@ -688,7 +702,7 @@ bool NmosNode::importRoutes(Json const& routes, std::string& error, bool apply)
         error = "routes must be an array";
         return false;
     }
-    std::lock_guard lock(mu_);
+    std::unique_lock lock(mu_);
     std::vector<Leg> legs(channels_.size()); // a refused import changes nothing
     std::vector<std::optional<bool>> senders(channels_.size()); // a file of an earlier version leaves them as they are
     for (auto const& item : list->a)
@@ -770,7 +784,9 @@ bool NmosNode::importRoutes(Json const& routes, std::string& error, bool apply)
     }
     publishRoutesUnlocked();
     changed_ = true;
-    persistRoutesUnlocked();
+    routesUnsaved_ = true;
+    lock.unlock();
+    saveRoutes();
     return true;
 }
 
@@ -876,12 +892,16 @@ void NmosNode::waitRegistry()
 
 void NmosNode::handle(HttpRequest const& req, HttpResponse& res)
 {
-    std::lock_guard lock(mu_);
     if (req.method != "OPTIONS")
     {
-        answer(req, req.method, res);
+        {
+            std::lock_guard lock(mu_);
+            answer(req, req.method, res);
+        }
+        if (req.method == "PATCH" || req.method == "POST") saveRoutes();
         return;
     }
+    std::lock_guard lock(mu_);
     // A CORS pre-flight: 200 for every resource there is.
     answer(req, "GET", res);
     if (res.status == 404) return;

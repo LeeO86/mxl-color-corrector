@@ -119,7 +119,7 @@ private:
     void waitRegistry();
     [[nodiscard]] int registration(std::string const& method, std::string const& path, std::string const& body = {}) const;
     void loadRoutes();
-    void persistRoutesUnlocked() const;
+    void saveRoutes();
     void publishRoutesUnlocked();
     [[nodiscard]] std::string origin() const;
     [[nodiscard]] std::string deviceLabel() const;
@@ -132,9 +132,11 @@ private:
     std::vector<Channel> channels_;
     mutable std::mutex mu_;
     // The active routes as the media threads read them, under their own lock: mu_ is held while a
-    // request is answered and routes.json is written.
+    // request is answered.
     mutable std::mutex routesMu_;
     std::vector<NmosRoute> routes_;
+    std::mutex fileMu_;          // one writer of routes.json at a time; taken before mu_
+    bool routesUnsaved_ = false; // under mu_
     std::thread registry_;
     std::thread activations_; // scheduled activations
     std::condition_variable scheduled_;

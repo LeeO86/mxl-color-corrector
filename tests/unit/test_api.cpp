@@ -16,6 +16,7 @@
 #include <netinet/in.h>
 #include <sstream>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
 
@@ -590,6 +591,42 @@ TEST_CASE("nmos: the sender's master_enable switches the output, in every place 
     CHECK(node.nmos.route(1).senderEnable);
     REQUIRE(node.nmos.importRoutes(exported, error));
     CHECK_FALSE(node.nmos.route(1).senderEnable);
+}
+
+TEST_CASE("nmos: a state volume that hangs holds no media thread, and the last activation is the one on the disk")
+{
+    TestNode node;
+    auto const route = [&](std::string const& flow) {
+        return node.ask("PATCH", node.receiver + "/staged",
+            R"({"master_enable":true,"activation":{"mode":"activate_immediate"},"transport_params":[{"mxl_domain_id":"77777777-7777-4777-8777-777777777777","mxl_flow_id":")" + flow + "\"}]}");
+    };
+    std::string const first = "11111111-1111-4111-8111-111111111111";
+    std::string const last = "22222222-2222-4222-8222-222222222222";
+    // The write waits in open() until somebody reads the FIFO.
+    auto const fifo = (node.temp.path / "routes.json.tmp").string();
+    REQUIRE(::mkfifo(fifo.c_str(), 0600) == 0);
+    std::thread one([&] { route(first); });
+    CHECK(waitFor([&] { return node.nmos.route(1).flowId == first; }));
+    std::atomic<bool> opened{false};
+    std::thread media([&] {
+        OutputFormat format;
+        format.flowId = "33333333-3333-4333-8333-333333333333";
+        node.nmos.setOutput(1, format);
+        opened = true;
+    });
+    CHECK(waitFor([&] { return opened.load(); }));
+    std::thread two([&] { route(last); });
+    CHECK(waitFor([&] { return node.nmos.route(1).flowId == last; }));
+    {
+        std::ifstream in(fifo);
+        std::stringstream text;
+        text << in.rdbuf();
+    }
+    one.join();
+    two.join();
+    media.join();
+    NmosNode restarted(TestNode::config(node.temp, {}));
+    CHECK(restarted.route(1).flowId == last);
 }
 
 TEST_CASE("nmos: a PATCH is checked whole, and a refused one changes nothing")

@@ -19,6 +19,7 @@
 - NMOS: the AMWA tests IS-04-01, IS-05-01, IS-05-02 and BCP-007-03-01 pass without a failure with IS-05 v1.2. Resources missing before (`/flows/<id>`, `/sources/<id>`, `bulk`, `transporttype`) are there, a resource's `version` changes only when it changes, and the registry has the same data as the Node API.
 - Domain and flow ids in capital letters are the same ids: such a source was not found before.
 - NMOS: the flow of an earlier format is removed from the registry.
+- A state volume that hangs during an NMOS activation no longer stops the channel, and `/livez` stays 200.
 - A config import that is refused because of a wrong preset or route no longer changes the channels.
 
 ### Added
