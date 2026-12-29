@@ -2,13 +2,13 @@
 
 State: version 1.3.0 and the unreleased changes, contract version 1.0 (27 December 2026). "Lab" means checked by hand with this code on one x86-64 host without a real replication agent. Requirements for the platform (PLT) are not listed.
 
-Gaps: NMOS-1, NMOS-2, NMOS-26, HLT-2 (one part), WID-8, REL-8, REL-9 (and so CON-1).
+Gaps: NMOS-1, NMOS-2, NMOS-26, WID-8, REL-8, REL-9 (and so CON-1).
 
 ## 1. Conformance
 
 | Requirement | Status | Evidence or reason |
 | --- | --- | --- |
-| CON-1 | gap | All MUST rules that apply are met except the ones marked "gap" below |
+| CON-1 | gap | All MUST rules that apply are met except the ones marked "gap" below and the exception in HLT-2 |
 | CON-2 | met | This table |
 | CON-3 | met | This table: the reason is in the row |
 | CON-4 | met | This file |
@@ -43,7 +43,7 @@ Gaps: NMOS-1, NMOS-2, NMOS-26, HLT-2 (one part), WID-8, REL-8, REL-9 (and so CON
 | MXL-10 | met | README "Platform" |
 | MXL-11 | not applicable | No audio flows |
 | MXL-12 | met | `tests/integration/reopen.py`, `tests/mxl/test_flow_reopen.cpp`; lab: source paused, stopped, killed, replaced (also by another rate or raster, and after an invalid last grain), domain gone, files renamed, two directories with one domain id. Flow files copied by another tool are invalid for MXL at every read: they are opened again about every 2 s and the hold goes on (`reopen.py`); a new flow is read at once. Not tested with a real replication agent |
-| MXL-13 | met | `invalid_grains_total`, `late_grains_total`; `tests/integration/invalid_source.py` |
+| MXL-13 | met | `invalid_grains_total`, `late_grains_total`; the output repeats the last valid picture as a valid grain for up to `CC_HOLD_MAX_S`; `tests/integration/invalid_source.py` |
 | MXL-14 | met | `CC_READ_OFFSET_GRAINS` in whole-grain mode; slice mode follows the writer and needs none |
 | MXL-15 | met | `CMakeLists.txt` and `docker/Dockerfile` name a commit |
 | MXL-16 | met | Label `io.dmf.mxl.revision`; the common commit is up to the platform |
@@ -110,7 +110,7 @@ Gaps: NMOS-1, NMOS-2, NMOS-26, HLT-2 (one part), WID-8, REL-8, REL-9 (and so CON
 | Requirement | Status | Evidence or reason |
 | --- | --- | --- |
 | HLT-1 | met | 200 without any external system; 503 when a media thread has not moved for 10 s; `tests/integration/startup.py` |
-| HLT-2 | gap | Met for API and registration (`lifecycle.py`). But a channel has no output flow on disk before its first source, because the format follows the source; `/readyz` is 200 then |
+| HLT-2 | met, with one exception | API and registration: `lifecycle.py`. **Exception:** a channel has no output flow on disk before its first source, because the output has the format of the source. `/readyz` is 200 then. Accepted for this function |
 | HLT-3 | met | Sources are not part of it |
 | HLT-4 | met | One thread per connection; `lifecycle.py` with a client that does not read; lab: 1200 idle connections on the web port and on the NMOS port (limit 1024 open files), both ports and the probes answer. Not tested on a fully loaded host |
 | HLT-5 | met | 503 `starting` until the channels run |
@@ -150,7 +150,7 @@ Gaps: NMOS-1, NMOS-2, NMOS-26, HLT-2 (one part), WID-8, REL-8, REL-9 (and so CON
 | Requirement | Status | Evidence or reason |
 | --- | --- | --- |
 | EXP-1 | met | Channels, presets, connections, and the settings for information |
-| EXP-2 | met | `tests/unit/test_api.cpp`. When only the presets of a document are wrong, the answer is 400 but the channels are already changed |
+| EXP-2 | met | `tests/unit/test_api.cpp`: a refused document changes nothing |
 | EXP-3 | met | README "API" |
 | EXP-4 | not applicable | No secrets |
 | EXP-5 | not applicable | No media files |

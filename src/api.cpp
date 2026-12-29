@@ -353,12 +353,10 @@ void dispatchHttp(Services const& services, HttpRequest const& req, HttpResponse
         {
             auto doc = parseJson(req.body);
             std::string error;
-            if (!services.store->importBundle(doc, error))
-            {
-                jsonError(res, 400, error);
-                return;
-            }
-            if (doc.find("routes") != nullptr && !services.nmos->importRoutes(doc, error))
+            bool const routes = doc.find("routes") != nullptr;
+            // The routes are checked first: a refused import changes nothing.
+            if ((routes && !services.nmos->importRoutes(doc, error, false)) || !services.store->importBundle(doc, error) ||
+                (routes && !services.nmos->importRoutes(doc, error)))
             {
                 jsonError(res, 400, error);
                 return;

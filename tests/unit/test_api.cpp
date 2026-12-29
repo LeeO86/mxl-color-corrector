@@ -325,6 +325,31 @@ TEST_CASE("a refused import keeps the routes")
     CHECK(nmos.route(1).flowId == flow);
 }
 
+TEST_CASE("a refused import changes neither channels, presets nor routes")
+{
+    TempDir const temp;
+    Config const config = loadConfig({{"CC_CHANNELS", "1"}, {"CC_STATE_DIR", temp.path.string()}, {"NMOS_HOST_ADDRESS", "192.0.2.10"}}, {});
+    ControlStore store(config);
+    RuntimeBoard runtime(1);
+    NmosNode nmos(config);
+    auto call = [&](std::string const& method, std::string const& path, std::string const& body) {
+        HttpRequest req;
+        req.method = method;
+        req.path = path;
+        req.body = body;
+        HttpResponse res;
+        dispatchHttp(Services{&store, &runtime, &nmos, nullptr, false}, req, res);
+        return std::to_string(res.status) + " " + res.body;
+    };
+    auto const before = call("GET", "/api/v1/config/export", "");
+    std::string const channels = "\"channels\":[{\"a\":{\"gain\":150}}]";
+    CHECK(call("POST", "/api/v1/config/import", "{" + channels + ",\"presets\":[{\"name\":\"x\",\"channel\":1}]}").rfind("400 ", 0) == 0);
+    CHECK(call("POST", "/api/v1/config/import", "{" + channels + ",\"routes\":[{\"channel\":9}]}").rfind("400 ", 0) == 0);
+    CHECK(call("GET", "/api/v1/config/export", "") == before);
+    CHECK(call("POST", "/api/v1/config/import", "{" + channels + "}").rfind("200 ", 0) == 0);
+    CHECK(store.live(1).gain == doctest::Approx(150));
+}
+
 TEST_CASE("readyz: starting, and not registered yet")
 {
     TempDir const temp;

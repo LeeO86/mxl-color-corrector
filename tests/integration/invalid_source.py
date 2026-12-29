@@ -3,13 +3,14 @@
 
 The pattern writer stamps the grain index into the first luma sample, so each output grain says
 which source grain it shows.
-1. 47 % valid, 6 % flagged invalid, 47 % never written: every output grain has all its slices, a
-   valid one shows its own source grain, an invalid one keeps the flag and shows the last valid
-   picture (never an old one from the source's ring), and both causes are counted.
+1. 47 % valid, 6 % flagged invalid, 47 % never written: every output grain is valid, has all its
+   slices, and shows its own source grain or the last valid one (never an old one from the source's
+   ring), and both causes are counted.
 2. The writer is stopped with an invalid grain as its last: the held output is valid.
 3. A source with only invalid grains: black flagged invalid, state no_signal; then a valid one again.
 4. A source that goes away and comes back after 1 s with only invalid grains: black CC_HOLD_MAX_S
    after the loss, not after the return.
+5. The loss pattern of step 1 from a source that writes slice by slice.
 """
 
 import json
@@ -48,7 +49,7 @@ def channel():
     return json.loads(http("GET", "/api/v1/status"))["channels"][0]
 
 
-def writer(grains, seconds):
+def writer(grains, seconds, slices=LINES):
     return subprocess.Popen(
         [
             os.path.join(BUILD, "mxl-cc-pattern"),
@@ -57,7 +58,7 @@ def writer(grains, seconds):
             "--flow-id", FLOW,
             "--width", "640",
             "--height", str(LINES),
-            "--slices", str(LINES),
+            "--slices", str(slices),
             "--paced", "1",
             "--stamp", "1",
             "--grains", grains,
@@ -95,16 +96,27 @@ def loss_pattern(flow):
     except SystemExit as ex:
         return str(ex)
     invalid = [g for g in grains if g[1] & INVALID]
-    if not 40 <= 100 * len(invalid) / len(grains) <= 65:
-        return f"{len(invalid)} of {len(grains)} output grains invalid, expected about 53 %"
+    if invalid:
+        return f"{len(invalid)} of {len(grains)} output grains invalid, expected none"
     if any(g[2] != LINES for g in grains):
         return "an output grain without all its slices"
-    if any(age(g) for g in grains if not g[1] & INVALID):
-        return "a valid output grain shows another picture"
-    old = max(age(g) for g in invalid)
-    if old > 2:
-        return f"an invalid output grain shows a picture {old} grains old, not the last valid one"
+    repeated = [age(g) for g in grains if age(g)]
+    if not 40 <= 100 * len(repeated) / len(grains) <= 65:
+        return f"{len(repeated)} of {len(grains)} output grains show an earlier picture, expected about 53 %"
+    if max(repeated) > 2:
+        return f"an output grain shows a picture {max(repeated)} grains old, not the last valid one"
     return None
+
+
+def check_loss_pattern(flow):
+    """Once more when the host was too slow for the corrector or the reader."""
+    late = metric("late_grains_total")
+    problem = loss_pattern(flow)
+    if problem and (metric("late_grains_total") > late or problem.startswith("only")):
+        print("again, grains were late:", problem, flush=True)
+        problem = loss_pattern(flow)
+    if problem:
+        raise SystemExit(problem)
 
 
 def wait_until(what, pred, seconds):
@@ -151,14 +163,8 @@ def main():
         wait_until("grains", lambda: metric("grains_processed_total") > 40, 10)
         out = channel()["output_flow"]
 
-        # 1: the loss pattern. Once more when the host was too slow for the corrector or the reader.
-        late = metric("late_grains_total")
-        problem = loss_pattern(out)
-        if problem and (metric("late_grains_total") > late or problem.startswith("only")):
-            print("again, grains were late:", problem, flush=True)
-            problem = loss_pattern(out)
-        if problem:
-            raise SystemExit(problem)
+        # 1: the loss pattern.
+        check_loss_pattern(out)
         flagged, missing = metric("invalid_grains_total", ',cause="flagged"'), metric("invalid_grains_total", ',cause="missing"')
         if flagged < 2 or missing < 5 * flagged:
             raise SystemExit(f"invalid_grains_total: flagged {flagged}, missing {missing}")
@@ -202,6 +208,12 @@ def main():
         limit = time.monotonic() - lost
         if limit > 2.7:
             raise SystemExit(f"no_signal {limit:.1f} s after the loss, more than CC_HOLD_MAX_S (2 s)")
+        procs[-1].wait(timeout=10)
+
+        # 5: slice by slice.
+        procs.append(writer("VMVMVMVMVMVMVMVMI", 30, slices=36))
+        wait_until("slice mode", lambda: channel()["state"] == "running" and channel()["slice_mode"], 5)
+        check_loss_pattern(out)
         print("invalid source ok, flagged", flagged, "missing", missing, "no_signal after", round(limit, 2), "s")
     finally:
         for proc in procs:

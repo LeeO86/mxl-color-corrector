@@ -92,7 +92,7 @@ Two instances on one host need distinct `WEB_PORT` and `NMOS_PORT`. A port that 
 - `GET /widgets`, `GET /widget/controls?channel=<n>`, `GET /widget/bypass?channel=<n>` (with `&theme=dark|light|transparent`), see [Widgets](#widgets)
 - IS-04 `/x-nmos/node/v1.3/` and IS-05 `/x-nmos/connection/v1.1/single/` on `NMOS_PORT`, and on `WEB_PORT` for the UI's activation form; the device lists the IS-05 control `urn:x-nmos:control:sr-ctrl/v1.1` with href `http://NMOS_HOST_ADDRESS:NMOS_PORT/x-nmos/connection/v1.1/`
 
-Import replaces the channels, presets and IS-05 routes. It is not refused while on air: the picture changes at once. The `settings` object in an export is a snapshot for `production-export`; import does not change ports or identity, which stay on the environment. There is nothing secret to omit.
+Import replaces the channels, presets and IS-05 routes; a document that is refused (400) changes nothing. It is not refused while on air: the picture changes at once. The `settings` object in an export is a snapshot for `production-export`; import does not change ports or identity, which stay on the environment. There is nothing secret to omit.
 
 ## Platform
 
@@ -126,7 +126,7 @@ While the source is gone or stalled, the output repeats its last grain at the gr
 
 Output indices only go up. A source that comes back a little later than the held grains (up to the stall threshold plus 8 grains) is waited for, and the output pauses for the difference. A source further behind (for example a writer indexing by UTC, 37 s behind TAI) gets the output flow made again in its own timing (`mxl_output_recreated`), which readers re-open.
 
-A source that loses data writes invalid grains or leaves grains out. For each of these the output grain is flagged invalid too, and shows the last valid picture. If the source sends only invalid grains for `CC_HOLD_MAX_S`, the output turns black and the state is `no_signal` (log `mxl_source_invalid`). `mxl_color_corrector_invalid_grains_total{channel,cause}` counts them: `flagged` by the writer, or `missing` (never written or never finished). The status has the sum as `invalid_grains`.
+A source that loses data writes invalid grains or leaves grains out. For each of these the output repeats the last valid picture as a valid grain, as in a hold, so readers and mirrors keep a picture. The loss is only visible in the counter below. If the source sends only invalid grains for `CC_HOLD_MAX_S`, the output turns black, flagged invalid, and the state is `no_signal` (log `mxl_source_invalid`). `mxl_color_corrector_invalid_grains_total{channel,cause}` counts them: `flagged` by the writer, or `missing` (never written or never finished). The status has the sum as `invalid_grains`.
 
 Each channel reads on an MXL instance of its own, so a re-open always gets a new reader.
 

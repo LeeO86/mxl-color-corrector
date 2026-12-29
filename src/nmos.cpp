@@ -440,7 +440,7 @@ Json NmosNode::exportRoutes() const
     return list;
 }
 
-bool NmosNode::importRoutes(Json const& routes, std::string& error)
+bool NmosNode::importRoutes(Json const& routes, std::string& error, bool apply)
 {
     auto const* list = routes.isArray() ? &routes : routes.find("routes");
     if (list == nullptr || !list->isArray())
@@ -502,6 +502,7 @@ bool NmosNode::importRoutes(Json const& routes, std::string& error)
         }
         legs[static_cast<std::size_t>(channel - 1)] = leg;
     }
+    if (!apply) return true;
     for (std::size_t i = 0; i < channels_.size(); ++i)
     {
         channels_[i].staged = legs[i];

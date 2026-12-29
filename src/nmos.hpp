@@ -54,7 +54,8 @@ public:
     [[nodiscard]] bool hasRegistry() const { return !config_.nmosRegistryAddress.empty(); }
     [[nodiscard]] bool ready() const;
     [[nodiscard]] Json exportRoutes() const;
-    bool importRoutes(Json const& routes, std::string& error);
+    // apply false: only checks the routes.
+    bool importRoutes(Json const& routes, std::string& error, bool apply = true);
 
 private:
     struct Leg

@@ -551,7 +551,9 @@ bool ControlStore::importBundle(Json const& doc, std::string& error)
         error = "imported channel count does not match CC_CHANNELS";
         return false;
     }
-    for (std::size_t i = 0; i < channels_.size(); ++i)
+    auto imported = channels_; // a refused import changes nothing
+    auto presetsAfter = presets_;
+    for (std::size_t i = 0; i < imported.size(); ++i)
     {
         auto const& item = channels->a[i];
         Controls a = defaultControls();
@@ -564,11 +566,9 @@ bool ControlStore::importBundle(Json const& doc, std::string& error)
         {
             if (!patchControls(b, *slot, error)) return false;
         }
-        channels_[i].a = a;
-        channels_[i].b = b;
-        channels_[i].active = (item.find("active") && item.find("active")->text() == "b") ? 'b' : 'a';
-        ++generation_;
-        setMatrixLocked(i);
+        imported[i].a = a;
+        imported[i].b = b;
+        imported[i].active = (item.find("active") && item.find("active")->text() == "b") ? 'b' : 'a';
     }
     if (auto const* presets = doc.find("presets"); presets && presets->isArray())
     {
@@ -585,7 +585,14 @@ bool ControlStore::importBundle(Json const& doc, std::string& error)
             if (!presetFromJson(item, preset, expect, error)) return false;
             incoming.push_back(std::move(preset));
         }
-        presets_ = std::move(incoming);
+        presetsAfter = std::move(incoming);
+    }
+    channels_ = std::move(imported);
+    presets_ = std::move(presetsAfter);
+    for (std::size_t i = 0; i < channels_.size(); ++i)
+    {
+        ++generation_;
+        setMatrixLocked(i);
     }
     persistLocked();
     if (listener_) listener_(0);
