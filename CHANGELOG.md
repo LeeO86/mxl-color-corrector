@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 1.4.0
+
 **Changes to know before the update:**
 
 - A wrong `CC_LOG_LEVEL` ends the start with exit 78. It counted as `info` before. Allowed are `error`, `warn` and `info`, in any case; `debug`, `trace` or `"info "` with a space end the start. An empty value counts as not set.
