@@ -9,15 +9,25 @@
 - **An output grain that replaces an invalid or missing source grain is sent as valid**, with the last valid corrected picture, for up to `CC_HOLD_MAX_S`. It was flagged invalid before, so readers and mirrors had no picture for it. A reader no longer sees from the flag that a grain was repaired: use `mxl_color_corrector_invalid_grains_total`. Black after `CC_HOLD_MAX_S`, and before the first valid picture, is still flagged invalid.
 - `/livez` answers 503 when the media thread of a channel has not moved for 10 s, so an orchestrator restarts a corrector that hangs. A missing source, registry or browser does not change it.
 - The image tags `X.Y` and `X` are no longer moved. Use the full version.
+- **`master_enable: false` on a sender switches the output off.** It was answered with 200 and ignored before. The output flow leaves the disk until `master_enable` is `true` again, also over a restart. A controller that sends `false` to senders today stops the picture after the update.
+- The group hint of the receivers is `CC <n>:Video In`. It was `CC <n>:Video`, the same as the sender's; a role may be there only once in a group. The sender keeps `CC <n>:Video`.
+- The device lists a second IS-05 control, `sr-ctrl/v1.2`. v1.1 stays and is the first one.
+- IS-05 follows the specification strictly: a PATCH with an unknown or wrong parameter answers 400, the lists `single/senders/` and `single/receivers/` have ids and not objects, and `/staged` and `/active` no longer have the resource's own id.
 
 ### Fixed
 
+- NMOS: the AMWA tests IS-04-01, IS-05-01, IS-05-02 and BCP-007-03-01 pass without a failure with IS-05 v1.2. Resources missing before (`/flows/<id>`, `/sources/<id>`, `bulk`, `transporttype`) are there, a resource's `version` changes only when it changes, and the registry has the same data as the Node API.
+- Domain and flow ids in capital letters are the same ids: such a source was not found before.
+- NMOS: the flow of an earlier format is removed from the registry.
+- A state volume that hangs during an NMOS activation no longer stops the channel, and `/livez` stays 200.
 - A config import that is refused because of a wrong preset or route no longer changes the channels.
 
 ### Added
 
 - Yes/no settings take `true`/`false`, `1`/`0`, `yes`/`no` and `on`/`off` in any case (only lower case before). Other words end the start with exit 78 as before.
 - [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md): the software inside the image with its licences, also in the image under `/usr/share/doc/mxl-color-corrector/`.
+- IS-05 v1.2, bulk requests and scheduled activations.
+- The metric `mxl_color_corrector_sender_enabled{sender}` and the status field `sender_enabled`; the UI shows "output off by NMOS".
 - The release workflow builds the image of a tag only after all unit and integration tests of its commit passed.
 
 ## 1.3.0

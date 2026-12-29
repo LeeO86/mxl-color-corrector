@@ -71,6 +71,10 @@ jobs:
         run: python3 tests/integration/invalid_source.py
         env:
           CC_BUILD: build
+      - name: sender switched off by NMOS
+        run: python3 tests/integration/sender_enable.py
+        env:
+          CC_BUILD: build
       - name: two instances overlap
         run: python3 tests/integration/overlap.py
         env:
@@ -112,6 +116,7 @@ jobs:
       - name: CPU and auto level under SDE
         run: $SDE_PATH/sde64 -${{ matrix.chip }} -- ./build/mxl-cc-bench cpu
       - name: unit tests under SDE
+        timeout-minutes: 30
         run: |
           if [ "${{ matrix.chip }}" != hsw ]; then export CC_TEST_REQUIRE_AVX512=1; fi
           $SDE_PATH/sde64 -${{ matrix.chip }} -- ./build/unit-tests

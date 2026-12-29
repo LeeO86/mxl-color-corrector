@@ -16,6 +16,7 @@
 #include <mxl/time.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -97,7 +98,7 @@ public:
             catch (JsonError const&)
             {
             }
-            if (existing != id)
+            if (canonicalUuid(existing) != canonicalUuid(id))
             {
                 idMismatch = true;
                 logError("domain_def.json in " + dir + " has id " + existing + " which does not match MXL_OUTPUT_DOMAIN_ID " + id);
@@ -213,7 +214,18 @@ struct Engine::Impl
         SourceReader source;
         mxlFlowReader reader = nullptr;
         mxlFlowWriter writer = nullptr;
-        std::string writerFlow;
+        std::string writerFlow; // the output flow's id, also while the sender is off
+        std::string writerDef;  // and its definition
+        // The sender's master_enable. While it is false there is no writer, so the flow is gone from
+        // the domain, and the output grains go to these two slots: the state, the preview and the
+        // held picture go on, and the output continues at the next grain when it is true again.
+        bool senderOn = true;
+        struct Slot
+        {
+            mxlGrainInfo info{};
+            std::vector<std::uint8_t> data;
+        };
+        std::array<Slot, 2> slots;
         VideoFormat current{};
         GrainGeometry geo{}; // the grain layout of `current`: a field of an interlaced flow
         bool haveFormat = false;
@@ -278,21 +290,54 @@ struct Engine::Impl
         double validAt = 0;
         bool invalidBlack = false;
 
+        auto openOut = [&](std::uint64_t at, mxlGrainInfo* info, std::uint8_t** payload) {
+            if (writer) return mxlFlowWriterOpenGrain(writer, at, info, payload);
+            auto& slot = slots[at % 2];
+            slot.data.resize(static_cast<std::size_t>(geo.bytes));
+            slot.info = {};
+            slot.info.index = at;
+            slot.info.grainSize = static_cast<std::uint32_t>(geo.bytes);
+            slot.info.totalSlices = static_cast<std::uint16_t>(geo.lines);
+            *info = slot.info;
+            *payload = slot.data.data();
+            return MXL_STATUS_OK;
+        };
+        auto commitOut = [&](mxlGrainInfo const& info) {
+            if (writer) return mxlFlowWriterCommitGrain(writer, &info);
+            slots[info.index % 2].info = info;
+            return MXL_STATUS_OK;
+        };
+        auto cancelOut = [&] {
+            if (outOpen && writer) mxlFlowWriterCancelGrain(writer);
+            outOpen = false;
+        };
+        auto releaseWriter = [&] {
+            cancelOut();
+            if (writer && output) mxlReleaseFlowWriter(output, writer);
+            writer = nullptr;
+        };
+        auto createWriter = [&] {
+            bool created = false;
+            domains.restoreOwn(config.outputDomainDir, config.outputDomainId, kDomainLabel, config.historyDurationNs);
+            if (mxlCreateFlowWriter(output, writerDef.c_str(), nullptr, &writer, nullptr, &created) != MXL_STATUS_OK || writer == nullptr)
+            {
+                writer = nullptr;
+                logError("mxlCreateFlowWriter failed for channel " + ch);
+                return false;
+            }
+            logInfo(std::string(created ? "created" : "opened") + " output flow " + writerFlow + " " + std::to_string(current.width) + "x" +
+                    std::to_string(current.height) + " " + current.interlace + " grain_rate " + std::to_string(geo.rateNum) + "/" + std::to_string(geo.rateDen) +
+                    (geo.interlaced ? " (one field per grain, " + std::to_string(geo.lines) + " lines)" : ""));
+            return true;
+        };
         auto closeReader = [&] {
             source.release();
             reader = nullptr;
         };
         auto closeWriter = [&] {
-            if (outOpen && writer)
-            {
-                mxlFlowWriterCancelGrain(writer);
-                outOpen = false;
-            }
-            if (writer && output)
-            {
-                mxlReleaseFlowWriter(output, writer);
-                writer = nullptr;
-            }
+            releaseWriter();
+            writerFlow.clear();
+            slots = {};
             lastOut = MXL_UNDEFINED_INDEX;
             holding = false;
             stallHold = false;
@@ -325,7 +370,18 @@ struct Engine::Impl
         // interlaced flow also the one before it (the other field), so the held frame keeps both.
         auto captureHeld = [&] {
             held.clear();
-            if (writer == nullptr || output == nullptr || lastOut == MXL_UNDEFINED_INDEX) return;
+            if (output == nullptr || lastOut == MXL_UNDEFINED_INDEX) return;
+            if (writer == nullptr)
+            {
+                auto keepSlot = [&](std::uint64_t at, bool otherField) {
+                    auto const& [info, data] = slots[at % 2];
+                    if (data.empty() || info.index != at || (otherField && (info.flags & MXL_GRAIN_FLAG_INVALID) != 0)) return;
+                    held.set(at, data.data(), data.size(), info.flags, geo.interlaced);
+                };
+                keepSlot(lastOut, false);
+                if (geo.interlaced && !held.empty() && lastOut > 0) keepSlot(lastOut - 1, true);
+                return;
+            }
             mxlFlowReader own = nullptr;
             if (mxlCreateFlowReader(output, writerFlow.c_str(), nullptr, &own) != MXL_STATUS_OK || own == nullptr) return;
             auto keep = [&](std::uint64_t at, bool otherField) {
@@ -356,20 +412,20 @@ struct Engine::Impl
             {
                 mxlGrainInfo info{};
                 std::uint8_t* payload = nullptr;
-                if (mxlFlowWriterOpenGrain(writer, next, &info, &payload) != MXL_STATUS_OK || payload == nullptr) return;
+                if (openOut(next, &info, &payload) != MXL_STATUS_OK || payload == nullptr) return;
                 auto const& grain = held.at(next);
                 std::memcpy(payload, grain.data.data(), std::min<std::size_t>(grain.data.size(), info.grainSize));
                 info.index = next;
                 info.flags = grain.flags;
                 info.validSlices = info.totalSlices;
-                if (mxlFlowWriterCommitGrain(writer, &info) != MXL_STATUS_OK) return;
+                if (commitOut(info) != MXL_STATUS_OK) return;
                 lastOut = next;
                 ++heldGrains;
             }
         };
         // Repeats the held grain in the output's own timing, up to now.
         auto emitHeld = [&] {
-            if (!holding || writer == nullptr || held.empty() || lastOut == MXL_UNDEFINED_INDEX || outOpen) return;
+            if (!holding || held.empty() || lastOut == MXL_UNDEFINED_INDEX || outOpen) return;
             if (!holdBlack && hold::expired(monoNow(), lostAt, config.holdMaxS))
             {
                 held.black(current.width, geo.lines, MXL_GRAIN_FLAG_INVALID);
@@ -405,7 +461,7 @@ struct Engine::Impl
         // grains), so no output grain is left invalid.
         double gapLogDue = 0;
         auto fillGap = [&](std::uint64_t next) {
-            if (lastOut == MXL_UNDEFINED_INDEX || next <= lastOut + 1 || writer == nullptr) return;
+            if (lastOut == MXL_UNDEFINED_INDEX || next <= lastOut + 1) return;
             if (held.empty()) captureHeld();
             if (held.empty()) return;
             auto const range = hold::fillRange(lastOut, next, fillCap());
@@ -422,11 +478,7 @@ struct Engine::Impl
         // An output grain could not be opened or committed. Not the reader's fault: keep it, wait
         // a little and re-sync (which never goes at or below lastOut).
         auto outputFailed = [&](std::string const& route) {
-            if (outOpen && writer)
-            {
-                mxlFlowWriterCancelGrain(writer);
-                outOpen = false;
-            }
+            cancelOut();
             produced = 0;
             grainCpu = 0;
             synced = false;
@@ -440,11 +492,7 @@ struct Engine::Impl
         // A grain (or flow) that does not match the declared format: counted (unless `count` is
         // false: another slice of a grain already counted), logged at most every 5 s, skipped.
         auto markUnsupported = [&](std::string const& route, std::string const& what, bool count = true) {
-            if (outOpen && writer)
-            {
-                mxlFlowWriterCancelGrain(writer);
-                outOpen = false;
-            }
+            cancelOut();
             produced = 0;
             grainCpu = 0;
             unsupported = true;
@@ -459,11 +507,7 @@ struct Engine::Impl
         };
         auto lostSource = [&](std::string const& route, std::string const& reason) {
             closeReader();
-            if (outOpen && writer)
-            {
-                mxlFlowWriterCancelGrain(writer);
-                outOpen = false;
-            }
+            cancelOut();
             produced = 0;
             grainCpu = 0;
             synced = false;
@@ -515,6 +559,26 @@ struct Engine::Impl
                 sawPartial = false;
                 completeOnly = 0;
                 haveFormat = false;
+            }
+            if (route.senderEnable != senderOn)
+            {
+                // The held picture is taken along: the next output grain can be a repeated one.
+                if (held.empty()) captureHeld();
+                cancelOut();
+                produced = 0;
+                grainCpu = 0;
+                senderOn = route.senderEnable;
+                if (!senderOn) releaseWriter();
+                logInfo("output_sender_" + std::string(senderOn ? "on" : "off") + " channel=" + ch + (senderOn ? "" : ", output flow removed (master_enable false)"));
+            }
+            if (senderOn && writer == nullptr && !writerFlow.empty())
+            {
+                if (!createWriter())
+                {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                    continue;
+                }
+                slots = {};
             }
             if (reader == nullptr)
             {
@@ -612,23 +676,20 @@ struct Engine::Impl
                 auto flowId = uuidV5("mxl-color-corrector/" + config.nmosSeed + "/ch/" + ch + "/flow/" + std::to_string(format.width) + "x" +
                                      std::to_string(format.height) + "@" + std::to_string(format.rateNum) + "/" + std::to_string(format.rateDen) + "/" +
                                      format.interlace);
-                if (writer == nullptr || writerFlow != flowId)
+                if (writerFlow != flowId)
                 {
                     closeWriter();
                     auto sourceId = uuidV5("mxl-color-corrector/" + config.nmosSeed + "/ch/" + ch + "/source");
                     auto label = "CC " + ch + " Video";
-                    auto json = flowJson(flowId, label, "CC " + ch + ":Video", format, sourceId, nmos.deviceId());
-                    bool created = false;
-                    mxlFlowConfigInfo outConfig{};
-                    domains.restoreOwn(config.outputDomainDir, config.outputDomainId, kDomainLabel, config.historyDurationNs);
-                    if (mxlCreateFlowWriter(output, json.c_str(), nullptr, &writer, &outConfig, &created) != MXL_STATUS_OK || writer == nullptr)
+                    writerFlow = flowId;
+                    writerDef = flowJson(flowId, label, "CC " + ch + ":Video", format, sourceId, nmos.deviceId());
+                    if (senderOn && !createWriter())
                     {
-                        logError("mxlCreateFlowWriter failed for channel " + ch);
+                        writerFlow.clear();
                         closeReader();
                         std::this_thread::sleep_for(std::chrono::milliseconds(200));
                         continue;
                     }
-                    writerFlow = flowId;
                     OutputFormat published;
                     published.flowId = flowId;
                     published.width = format.width;
@@ -639,16 +700,13 @@ struct Engine::Impl
                     published.interlaceMode = published.interlaced ? format.interlace : "progressive";
                     published.colorspace = format.colorspace.empty() ? "BT709" : format.colorspace;
                     nmos.setOutput(channel, published);
-                    logInfo(std::string(created ? "created" : "opened") + " output flow " + flowId + " " + std::to_string(format.width) + "x" +
-                            std::to_string(format.height) + " " + format.interlace + " grain_rate " + std::to_string(outConfig.common.grainRate.numerator) + "/" +
-                            std::to_string(outConfig.common.grainRate.denominator) + (geo.interlaced ? " (one field per grain, " + std::to_string(geo.lines) + " lines)" : ""));
                 }
                 std::string warning = isBt709(format.colorspace) ? "" : "flow colorimetry is " + format.colorspace + ", processing as BT.709";
                 if (!warning.empty()) logWarn("channel " + ch + " " + warning);
                 runtime.setRoute(channel, format.label.empty() ? route.flowId : format.label, route.domainId, route.flowId, writerFlow, warning, format.width,
                     format.height, format.rateNum, format.rateDen, isInterlaced(format.interlace));
             }
-            if (!haveFormat || reader == nullptr || writer == nullptr)
+            if (!haveFormat || reader == nullptr)
             {
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
                 continue;
@@ -697,11 +755,7 @@ struct Engine::Impl
                 }
                 else if (synced && !holding && lastOut != MXL_UNDEFINED_INDEX && now - writeSeenAt > stallAfter)
                 {
-                    if (outOpen)
-                    {
-                        mxlFlowWriterCancelGrain(writer);
-                        outOpen = false;
-                    }
+                    cancelOut();
                     produced = 0;
                     grainCpu = 0;
                     if (held.empty()) captureHeld();
@@ -756,13 +810,9 @@ struct Engine::Impl
             auto decision = decideMode(geo.interlaced, commits, geo.lines, totalHint, sliceBytes, lineBytes);
             if (decision.reason != logged)
             {
-                if (outOpen && writer)
-                {
-                    mxlFlowWriterCancelGrain(writer);
-                    outOpen = false;
-                    produced = 0;
-                    grainCpu = 0;
-                }
+                cancelOut();
+                produced = 0;
+                grainCpu = 0;
                 logInfo("channel " + ch + " mode " + (decision.slice ? "slice" : std::string("whole-grain:") + fallbackName(decision.reason)));
                 logged = decision.reason;
             }
@@ -778,11 +828,7 @@ struct Engine::Impl
             if (synced && head != MXL_UNDEFINED_INDEX && head > index && head - index > grainCount / 2)
             {
                 runtime.addLate(channel, head - index);
-                if (outOpen)
-                {
-                    mxlFlowWriterCancelGrain(writer);
-                    outOpen = false;
-                }
+                cancelOut();
                 index = decision.slice || head < static_cast<std::uint64_t>(config.wholeGrainOffset) ? head : head - static_cast<std::uint64_t>(config.wholeGrainOffset);
             }
             if (!synced)
@@ -863,7 +909,7 @@ struct Engine::Impl
                 if (!outOpen)
                 {
                     fillGap(index);
-                    auto opened = mxlFlowWriterOpenGrain(writer, index, &outInfo, &outPayload);
+                    auto opened = openOut(index, &outInfo, &outPayload);
                     if (opened != MXL_STATUS_OK || outPayload == nullptr)
                     {
                         return false;
@@ -896,7 +942,7 @@ struct Engine::Impl
                 std::uint16_t lines = invalid ? outInfo.totalSlices : static_cast<std::uint16_t>(std::min(geo.lines, row1));
                 if (lines > outInfo.totalSlices) lines = outInfo.totalSlices;
                 outInfo.validSlices = lines;
-                auto committed = mxlFlowWriterCommitGrain(writer, &outInfo);
+                auto committed = commitOut(outInfo);
                 auto t1 = monoNow();
                 if (lines >= outInfo.totalSlices) outOpen = false;
                 if (committed != MXL_STATUS_OK) return false;
@@ -952,11 +998,7 @@ struct Engine::Impl
                 auto const status = want > 0 ? mxlFlowReaderGetGrainSliceNonBlocking(reader, index, want, &again, &payload)
                                              : mxlFlowReaderGetGrainNonBlocking(reader, index, &again, &payload);
                 if (status != MXL_ERR_OUT_OF_RANGE_TOO_EARLY) return;
-                if (outOpen)
-                {
-                    mxlFlowWriterCancelGrain(writer);
-                    outOpen = false;
-                }
+                cancelOut();
                 produced = 0;
                 grainCpu = 0;
                 runtime.addInvalid(channel, true);
@@ -977,12 +1019,8 @@ struct Engine::Impl
                 if (status == MXL_ERR_OUT_OF_RANGE_TOO_LATE)
                 {
                     runtime.addLate(channel, 1);
-                    if (outOpen)
-                    {
-                        mxlFlowWriterCancelGrain(writer);
-                        outOpen = false;
-                        grainCpu = 0;
-                    }
+                    cancelOut();
+                    grainCpu = 0;
                     synced = false;
                     continue;
                 }
@@ -1085,7 +1123,8 @@ void Engine::start()
         auto json = flowJson(flowId, label, "CC " + std::to_string(channel) + ":Video", format, sourceId, impl_->nmos.deviceId());
         mxlFlowWriter writer = nullptr;
         bool created = false;
-        if (mxlCreateFlowWriter(impl_->output, json.c_str(), nullptr, &writer, nullptr, &created) == MXL_STATUS_OK && writer)
+        if (impl_->nmos.route(channel).senderEnable &&
+            mxlCreateFlowWriter(impl_->output, json.c_str(), nullptr, &writer, nullptr, &created) == MXL_STATUS_OK && writer)
         {
             mxlReleaseFlowWriter(impl_->output, writer);
         }

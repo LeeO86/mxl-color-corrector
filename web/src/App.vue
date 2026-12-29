@@ -32,6 +32,7 @@ const count = (pred) => channels.value.filter(pred).length;
 const running = computed(() => count((c) => c.state === "running" || c.state === "whole_grain"));
 const wholeGrain = computed(() => count((c) => c.state === "whole_grain"));
 const waiting = computed(() => count((c) => c.state === "waiting"));
+const senderOff = computed(() => count((c) => !c.sender_enabled));
 const holding = computed(() => count((c) => c.state === "holding"));
 const noSignal = computed(() => count((c) => c.state === "no_signal"));
 const unsupported = computed(() => count((c) => c.state === "unsupported"));
@@ -65,6 +66,7 @@ onUnmounted(() => {
     <Pill v-if="noSignal" :text="`${noSignal} no signal`" kind="bad" title="source gone or stalled for longer than CC_HOLD_MAX_S: the output is black, flagged invalid" />
     <Pill v-if="unsupported" :text="`${unsupported} unsupported`" kind="bad" title="source grains that do not match the flow's declared format (size, slice count or grain rate): skipped" />
     <Pill v-if="waiting" :text="`${waiting} waiting`" kind="neutral" title="not routed, or the domain or flow is not there (yet)" />
+    <Pill v-if="senderOff" :text="`${senderOff} output off by NMOS`" kind="warn" title="the sender's master_enable is false: the output flow is not written" />
     <Pill v-if="bypassed" :text="`${bypassed} bypassed`" kind="warn" title="channels passing their input through" />
     <Pill v-if="registration" :text="registration.text" :kind="registration.kind" title="NMOS registration" />
     <Pill :text="live.connected ? 'live' : 'offline'" :kind="live.connected ? 'ok' : 'bad'" title="/api/v1/events" />

@@ -34,6 +34,7 @@ const show = (event) => (event.target.style.visibility = "");
         <span class="name">{{ c.label }}</span>
         <span class="spacer"></span>
         <span v-if="c.bypass" class="state-tag bypass">bypass</span>
+        <span v-if="!c.sender_enabled" class="state-tag off" title="the sender's master_enable is false: the output flow is not written">output off by NMOS</span>
         <span class="state-tag" :class="c.state">{{ STATE_TEXT[c.state] || c.state }}</span>
       </h3>
       <figure class="picture">

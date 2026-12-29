@@ -88,6 +88,7 @@ Json channelView(ControlStore& store, RuntimeBoard& runtime, NmosNode& nmos, int
     obj["source_domain"] = Json::str(route.domainId);
     obj["source_flow"] = Json::str(route.flowId);
     obj["output_flow"] = Json::str(stats.outputFlowId);
+    obj["sender_enabled"] = Json::boolean(route.senderEnable);
     obj["color_warning"] = Json::str(stats.colorWarning);
     obj["width"] = Json::number(stats.width);
     obj["height"] = Json::number(stats.height);
@@ -310,6 +311,12 @@ void dispatchHttp(Services const& services, HttpRequest const& req, HttpResponse
         gauge("build_info", "Version and MXL commit, always 1", std::string("{version=\"") + kVersion + "\",mxl_revision=\"" + CC_MXL_REVISION + "\"}", true);
         gauge("timing_trusted", "1 when the host's TAI offset is the current TAI-UTC offset", "", timingTrusted());
         if (services.nmos->hasRegistry()) gauge("nmos_registered", "1 while the node is registered (only with NMOS_REGISTRY_ADDRESS)", "", services.nmos->registered());
+        res.body += "# HELP mxl_color_corrector_sender_enabled The sender's master_enable (IS-05): 0 when NMOS has switched the channel's output off\n"
+                    "# TYPE mxl_color_corrector_sender_enabled gauge\n";
+        for (int i = 1; i <= services.store->channels(); ++i)
+        {
+            res.body += "mxl_color_corrector_sender_enabled{sender=\"" + std::to_string(i) + "\"} " + (services.nmos->route(i).senderEnable ? "1\n" : "0\n");
+        }
         return;
     }
     if (path == "/statusz" || path == "/api/v1/status")

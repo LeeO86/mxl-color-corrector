@@ -83,11 +83,16 @@ std::string statusText(int status)
     switch (status)
     {
         case 200: return "OK";
+        case 202: return "Accepted";
         case 204: return "No Content";
         case 400: return "Bad Request";
         case 404: return "Not Found";
         case 405: return "Method Not Allowed";
         case 409: return "Conflict";
+        case 423: return "Locked";
+        case 500: return "Internal Server Error";
+        case 501: return "Not Implemented";
+        case 503: return "Service Unavailable";
         case 101: return "Switching Protocols";
         default: return "Error";
     }
@@ -332,12 +337,12 @@ struct HttpServer::Impl
         if (res.cors)
         {
             out += "Access-Control-Allow-Origin: *\r\n";
-            out += "Access-Control-Allow-Methods: GET, POST, PATCH, DELETE, OPTIONS\r\n";
+            out += "Access-Control-Allow-Methods: GET, PUT, POST, PATCH, HEAD, OPTIONS, DELETE\r\n";
             out += "Access-Control-Allow-Headers: Content-Type\r\n";
         }
         for (auto const& [key, value] : res.headers) out += key + ": " + value + "\r\n";
         out += "\r\n";
-        out += res.body;
+        if (req.method != "HEAD") out += res.body;
         writeAll(fd, out);
     }
 
@@ -433,6 +438,11 @@ struct HttpServer::Impl
         timeval const sendTimeout{2, 0};
         ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &sendTimeout, sizeof(sendTimeout));
         HttpRequest req;
+        sockaddr_in peer{};
+        socklen_t peerLen = sizeof(peer);
+        char address[INET_ADDRSTRLEN] = "";
+        if (::getpeername(fd, reinterpret_cast<sockaddr*>(&peer), &peerLen) == 0) ::inet_ntop(AF_INET, &peer.sin_addr, address, sizeof(address));
+        req.client = address;
         if (!readHttp(fd, req))
         {
             ::close(fd);

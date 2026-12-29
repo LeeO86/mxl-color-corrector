@@ -2,7 +2,7 @@
 
 State: version 1.3.0 and the unreleased changes, contract version 1.0 (27 December 2026). "Lab" means checked by hand with this code on one x86-64 host without a real replication agent. Requirements for the platform (PLT) are not listed.
 
-Gaps: NMOS-1, NMOS-2, NMOS-26, WID-8, REL-8, REL-9 (and so CON-1).
+Gaps: WID-8, REL-8, REL-9 (and so CON-1).
 
 ## 1. Conformance
 
@@ -64,14 +64,14 @@ Gaps: NMOS-1, NMOS-2, NMOS-26, WID-8, REL-8, REL-9 (and so CON-1).
 
 | Requirement | Status | Evidence or reason |
 | --- | --- | --- |
-| NMOS-1 | gap | `src/nmos.cpp`, an own implementation. Lab: it registers with an nmos-cpp registry and is removed at the stop. But the AMWA tests IS-04-01 (14 of 36) and IS-05-02 (38 of 55) have failures, and IS-05-01 gave no result: parts of the resource paths are missing, `OPTIONS` answers 204, `version` changes at every request, and some answers do not match the schema |
-| NMOS-2 | gap | Transport `urn:x-nmos:transport:mxl`, `mxl_domain_id`, `mxl_flow_id`. But IS-05 is v1.1, and the AMWA test BCP-007-03-01 asks for v1.2 |
+| NMOS-1 | met | `src/nmos.cpp`, an own implementation. AMWA IS-04-01, IS-05-01 and IS-05-02 (IS-05 v1.2, two channels, nmos-cpp registry): no failure. With IS-05 v1.1 the tests fail only where the v1.1 schemas do not know the MXL transport. The suites are run by hand, not in CI |
+| NMOS-2 | met | Transport `urn:x-nmos:transport:mxl`, `mxl_domain_id`, `mxl_flow_id`, IS-05 v1.2 (v1.1 is still there). AMWA BCP-007-03-01: no failure |
 | NMOS-3 | met | UUIDv5 of the seed; `lifecycle.py`: same ids after a restart |
 | NMOS-4 | met | The key is the channel number, which is the name of the port |
 | NMOS-5 | met | The seed is part of every UUIDv5 name |
 | NMOS-6 | met | `src/nmos.cpp` |
 | NMOS-7 | met | `NMOS_TAGS` on node and device |
-| NMOS-8 | met | `CC <n>:Video` |
+| NMOS-8 | met | Sender `CC <n>:Video`, receiver `CC <n>:Video In` |
 | NMOS-9 | met | README "Platform" |
 | NMOS-10 | met | The channel number is in the label |
 | NMOS-11 | not applicable | Users cannot change labels |
@@ -83,13 +83,13 @@ Gaps: NMOS-1, NMOS-2, NMOS-26, WID-8, REL-8, REL-9 (and so CON-1).
 | NMOS-17 | met | Loopback, 0.0.0.0 and host names end with exit 78 |
 | NMOS-18 | not applicable | No public browser URLs are announced |
 | NMOS-19 | met | Lab: after a change of rate and raster IS-04, IS-05, status and the files agree |
-| NMOS-20 | met | `sr-ctrl` control and PATCH on `/staged`; `lifecycle.py` |
+| NMOS-20 | met | `sr-ctrl` controls v1.1 and v1.2, and PATCH on `/staged`; `lifecycle.py` |
 | NMOS-21 | met | Lab: `false`, then `true` without other parameters opens the flow again (0.05 s) |
 | NMOS-22 | met | One state for both APIs; the registry is updated at once (`lifecycle.py`: within 1 s) |
 | NMOS-23 | met | State `waiting`; the flow is opened when it appears |
 | NMOS-24 | met | `routes.json`; lab: SIGKILL and start, the channel runs again |
 | NMOS-25 | met | It sends nothing to other nodes |
-| NMOS-26 | gap | Receiver: a refused PATCH gives 400 and changes nothing. Sender: a PATCH is answered with 200 but has no effect |
+| NMOS-26 | met | A refused PATCH gives 400 (423 while an activation is scheduled) and changes nothing. A sender's `master_enable: false` takes its flow off the disk; `sender_enable.py` compares `/staged`, `/active`, IS-04 and the disk |
 | NMOS-27 | met | The APIs answer before the channels start |
 
 ## 6. Network

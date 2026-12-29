@@ -27,6 +27,9 @@ class Handler(BaseHTTPRequestHandler):
                     Handler.nodes[doc["data"]["id"]] = doc["data"]
             except Exception:
                 pass
+        if "/health/nodes/" in self.path and self.path.rsplit("/", 1)[1] not in Handler.nodes:
+            self._send(404, b'{"error":"missing"}')  # the node registers again
+            return
         self._send(200, b'{"health":"ok"}')
 
     def do_GET(self):

@@ -58,7 +58,7 @@ function stage(enable) {
           <a :href="`${base}/x-nmos/node/v1.3/devices`" target="_blank" rel="noopener">devices</a> ·
           <a :href="`${base}/x-nmos/node/v1.3/senders`" target="_blank" rel="noopener">senders</a> ·
           <a :href="`${base}/x-nmos/node/v1.3/receivers`" target="_blank" rel="noopener">receivers</a> ·
-          <a :href="`${base}/x-nmos/connection/v1.1/single/receivers`" target="_blank" rel="noopener">connection</a>
+          <a :href="`${base}/x-nmos/connection/v1.2/single/receivers`" target="_blank" rel="noopener">connection</a>
         </div>
       </div>
       <div class="panel">
@@ -88,7 +88,7 @@ function stage(enable) {
       <table>
         <thead>
           <tr>
-            <th>Channel</th><th>Receiver</th><th>master_enable</th><th>Source domain</th><th>Source flow</th><th>Sender</th><th>Sender (subscription)</th>
+            <th>Channel</th><th>Receiver</th><th>master_enable</th><th>Source domain</th><th>Source flow</th><th>Sender</th><th>Sender master_enable</th><th>Sender (subscription)</th>
             <th>Output flow</th>
           </tr>
         </thead>
@@ -100,6 +100,7 @@ function stage(enable) {
             <td><IdCode :id="row.mxl_domain_id" /></td>
             <td><IdCode :id="row.mxl_flow_id" /></td>
             <td><IdCode :id="row.sender_id" /></td>
+            <td><Pill :text="row.sender_master_enable ? 'true' : 'false: output off'" :kind="row.sender_master_enable ? 'ok' : 'warn'" /></td>
             <td><IdCode :id="row.subscription_sender" /></td>
             <td><IdCode :id="row.flow_id" /></td>
           </tr>

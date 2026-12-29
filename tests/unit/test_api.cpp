@@ -3,16 +3,24 @@
 #include "util/atomic_file.hpp"
 #include "version.hpp"
 
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
+#include <mutex>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sstream>
+#include <sys/inotify.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
 
@@ -470,4 +478,341 @@ TEST_CASE("a refused receiver PATCH changes nothing")
     req.method = "GET";
     nmos.handle(req, after);
     CHECK(after.body == before.body);
+}
+
+namespace
+{
+// A node of one channel, asked without a network.
+struct TestNode
+{
+    TempDir temp;
+    NmosNode nmos;
+    std::string sender;
+    std::string receiver;
+
+    explicit TestNode(std::map<std::string, std::string> env = {})
+        : nmos(config(temp, std::move(env)))
+    {
+        auto const row = nmos.summary().find("channels")->a[0];
+        sender = "/x-nmos/connection/v1.2/single/senders/" + row.find("sender_id")->s;
+        receiver = "/x-nmos/connection/v1.2/single/receivers/" + row.find("receiver_id")->s;
+    }
+    static Config config(TempDir const& temp, std::map<std::string, std::string> env)
+    {
+        env.insert({{"CC_CHANNELS", "1"}, {"CC_STATE_DIR", temp.path.string()}, {"NMOS_HOST_ADDRESS", "192.0.2.10"}});
+        return loadConfig(env, {});
+    }
+    HttpResponse ask(std::string const& method, std::string const& path, std::string const& body = {})
+    {
+        HttpRequest req;
+        req.method = method;
+        req.path = path;
+        req.body = body;
+        HttpResponse res;
+        nmos.handle(req, res);
+        return res;
+    }
+    Json get(std::string const& path) { return parseJson(ask("GET", path).body); }
+};
+
+bool waitFor(std::function<bool()> const& done, int ms = 3000)
+{
+    for (int i = 0; i < ms / 10 && !done(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    return done();
+}
+
+std::string const kOn = R"({"master_enable":true,"activation":{"mode":"activate_immediate"}})";
+std::string const kOff = R"({"master_enable":false,"activation":{"mode":"activate_immediate"}})";
+} // namespace
+
+TEST_CASE("nmos: the lists and the errors have the shape the APIs ask for")
+{
+    TestNode node;
+    CHECK(node.ask("GET", "/x-nmos/").body == R"(["node/","connection/"])");
+    CHECK(node.ask("GET", "/x-nmos/connection/").body == R"(["v1.1/","v1.2/"])");
+    CHECK(node.ask("GET", "/x-nmos/connection/v1.2/").body == R"(["bulk/","single/"])");
+    auto const id = node.sender.substr(node.sender.rfind('/') + 1);
+    CHECK(node.ask("GET", "/x-nmos/connection/v1.2/single/senders/").body == "[\"" + id + "/\"]");
+    CHECK(node.ask("GET", node.sender + "/").body == R"(["constraints/","staged/","active/","transportfile/","transporttype/"])");
+    CHECK(node.ask("GET", node.receiver + "/transporttype").body == "\"urn:x-nmos:transport:mxl\"");
+    CHECK(node.ask("GET", node.sender + "/transportfile").status == 404);
+    for (std::string const kind : {"devices", "sources", "flows", "senders", "receivers"})
+    {
+        auto const list = node.get("/x-nmos/node/v1.3/" + kind);
+        REQUIRE(list.a.size() == 1);
+        CHECK(node.get("/x-nmos/node/v1.3/" + kind + "/" + list.a[0].find("id")->s).dump() == list.a[0].dump());
+    }
+    auto const missing = node.ask("GET", "/x-nmos/node/v1.3/flows/" + id);
+    CHECK(missing.status == 404);
+    CHECK(parseJson(missing.body).find("code")->n == 404);
+    CHECK(node.ask("OPTIONS", node.sender + "/staged").status == 200);
+    CHECK(node.ask("POST", node.sender + "/active").status == 405);
+    CHECK(node.ask("GET", "/x-nmos/connection/v1.2/bulk/senders").status == 405);
+}
+
+TEST_CASE("nmos: sender and receiver have different roles in their group")
+{
+    TestNode node;
+    auto const hint = [&](std::string const& kind) {
+        return node.get("/x-nmos/node/v1.3/" + kind).a[0].find("tags")->find("urn:x-nmos:tag:grouphint/v1.0")->a[0].s;
+    };
+    CHECK(hint("senders") == "CC 1:Video");
+    CHECK(hint("receivers") == "CC 1:Video In");
+}
+
+TEST_CASE("nmos: the sender's master_enable switches the output, in every place and over a restart")
+{
+    TestNode node;
+    auto const flow = node.nmos.output(1).flowId;
+    REQUIRE(node.nmos.route(1).senderEnable);
+    auto const version = node.get("/x-nmos/node/v1.3/senders").a[0].find("version")->s;
+    CHECK(node.ask("PATCH", node.sender + "/staged", kOff).status == 200);
+    CHECK(node.ask("PATCH", node.sender + "/staged", kOff).status == 200);
+    CHECK_FALSE(node.nmos.route(1).senderEnable);
+    CHECK_FALSE(node.get(node.sender + "/active").find("master_enable")->b);
+    CHECK_FALSE(node.get(node.sender + "/staged").find("master_enable")->b);
+    auto const resource = node.get("/x-nmos/node/v1.3/senders").a[0];
+    CHECK_FALSE(resource.find("subscription")->find("active")->b);
+    CHECK(resource.find("flow_id")->s == flow);
+    CHECK(resource.find("version")->s != version);
+    // The format changes while it is off: the staged flow follows.
+    OutputFormat other;
+    other.flowId = "22222222-2222-4222-8222-222222222222";
+    node.nmos.setOutput(1, other);
+    for (std::string const part : {"/staged", "/active"})
+    {
+        CHECK(node.get(node.sender + part).find("transport_params")->a[0].find("mxl_flow_id")->s == other.flowId);
+    }
+    // An import without the key, as an earlier version writes it, leaves the sender off.
+    auto exported = node.nmos.exportRoutes();
+    std::string error;
+    REQUIRE(node.nmos.importRoutes(parseJson(R"([{"channel":1,"master_enable":false}])"), error));
+    CHECK_FALSE(node.nmos.route(1).senderEnable);
+    CHECK_FALSE(node.nmos.importRoutes(parseJson(R"([{"channel":1,"sender_master_enable":"no"}])"), error));
+    NmosNode restarted(TestNode::config(node.temp, {}));
+    CHECK_FALSE(restarted.route(1).senderEnable);
+    CHECK(node.ask("PATCH", node.sender + "/staged", kOn).status == 200);
+    CHECK(node.nmos.route(1).senderEnable);
+    REQUIRE(node.nmos.importRoutes(exported, error));
+    CHECK_FALSE(node.nmos.route(1).senderEnable);
+}
+
+TEST_CASE("nmos: a state volume that hangs holds no media thread, and the last activation is the one on the disk")
+{
+    TestNode node;
+    auto const route = [&](std::string const& flow) {
+        return node.ask("PATCH", node.receiver + "/staged",
+            R"({"master_enable":true,"activation":{"mode":"activate_immediate"},"transport_params":[{"mxl_domain_id":"77777777-7777-4777-8777-777777777777","mxl_flow_id":")" + flow + "\"}]}");
+    };
+    std::string const first = "11111111-1111-4111-8111-111111111111";
+    std::string const last = "22222222-2222-4222-8222-222222222222";
+    // The write waits in write() while the FIFO is full. Not in open(): Intel SDE stops every thread then.
+    auto const fifo = (node.temp.path / "routes.json.tmp").string();
+    REQUIRE(::mkfifo(fifo.c_str(), 0600) == 0);
+    int const pipe = ::open(fifo.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
+    REQUIRE(pipe >= 0);
+    std::array<char, 4096> page{};
+    while (::write(pipe, page.data(), page.size()) > 0) {}
+    int const opens = ::inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    REQUIRE(::inotify_add_watch(opens, fifo.c_str(), IN_OPEN) >= 0);
+
+    int const limit = 20'000; // only used up by a failure
+    std::atomic<int> done{0};
+    std::atomic<bool> opened{false};
+    std::thread one([&] { route(first); ++done; });
+    // From here on the first write has its text, so the second activation needs a write of its own.
+    pollfd event{opens, POLLIN, 0};
+    CHECK(::poll(&event, 1, limit) == 1);
+    std::thread media([&] {
+        OutputFormat format;
+        format.flowId = "33333333-3333-4333-8333-333333333333";
+        node.nmos.setOutput(1, format);
+        opened = true;
+        ++done;
+    });
+    CHECK(waitFor([&] { return opened.load(); }, limit));
+    std::thread two([&] { route(last); ++done; });
+    CHECK(waitFor([&] { return node.nmos.route(1).flowId == last; }, limit));
+    CHECK(done == 1); // both activations still wait for the volume
+    while (::read(pipe, page.data(), page.size()) > 0) {}
+    REQUIRE(waitFor([&] { return done == 3; }, limit)); // a dead lock ends the run here
+    one.join();
+    two.join();
+    media.join();
+    ::close(opens);
+    ::close(pipe);
+    REQUIRE(std::filesystem::is_regular_file(node.temp.path / "routes.json"));
+    NmosNode restarted(TestNode::config(node.temp, {}));
+    CHECK(restarted.route(1).flowId == last);
+}
+
+TEST_CASE("nmos: a PATCH is checked whole, and a refused one changes nothing")
+{
+    TestNode node;
+    for (auto const& path : {node.sender, node.receiver})
+    {
+        auto const before = node.ask("GET", path + "/staged").body;
+        for (std::string const body : {"[]", "{", R"({"master_enable":"true"})", R"({"master_enable":false,"nope":1})", R"({"activation":{"mode":"now"}})",
+                 R"({"master_enable":false,"activation":{"mode":"activate_scheduled_relative","requested_time":"soon"}})",
+                 R"({"transport_params":[{"mxl_flow_id":"nope"}]})", R"({"transport_params":[{"nope":null}]})", R"({"transport_params":[{},{}]})"})
+        {
+            CAPTURE(body);
+            auto const res = node.ask("PATCH", path + "/staged", body);
+            CHECK(res.status == 400);
+            CHECK(node.ask("GET", path + "/staged").body == before);
+        }
+        CHECK(node.ask("PATCH", path + "/staged", "{}").status == 200);
+    }
+    // A sender has one flow: "auto" and null are that one.
+    CHECK(node.ask("PATCH", node.sender + "/staged", R"({"transport_params":[{"mxl_flow_id":"auto","mxl_domain_id":null}],"activation":{"mode":"activate_immediate"}})").status == 200);
+    CHECK(node.get(node.sender + "/active").find("transport_params")->a[0].find("mxl_flow_id")->s == node.nmos.output(1).flowId);
+}
+
+TEST_CASE("nmos: ids in capital letters are the same ids")
+{
+    TestNode node;
+    auto const upper = [](std::string text) {
+        for (auto& c : text) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        return text;
+    };
+    auto const flow = node.nmos.output(1).flowId;
+    CHECK(node.ask("PATCH", node.sender + "/staged", "{\"transport_params\":[{\"mxl_flow_id\":\"" + upper(flow) + "\"}]}").status == 200);
+    CHECK(node.get(node.sender + "/staged").find("transport_params")->a[0].find("mxl_flow_id")->s == flow);
+    std::string const source = "abcdefab-cdef-4abc-8def-abcdefabcdef";
+    CHECK(node.ask("PATCH", node.receiver + "/staged",
+              "{\"master_enable\":true,\"activation\":{\"mode\":\"activate_immediate\"},\"transport_params\":[{\"mxl_flow_id\":\"" + upper(source) + "\"}]}").status == 200);
+    CHECK(node.nmos.route(1).flowId == source);
+    std::string error;
+    REQUIRE(node.nmos.importRoutes(parseJson("[{\"channel\":1,\"master_enable\":true,\"mxl_flow_id\":\"" + upper(source) + "\"}]"), error));
+    CHECK(node.nmos.route(1).flowId == source);
+}
+
+TEST_CASE("nmos: scheduled activations wait, lock and can be cancelled")
+{
+    TestNode node;
+    node.nmos.start();
+    auto const relative = [](std::string const& time) {
+        return R"({"master_enable":false,"activation":{"mode":"activate_scheduled_relative","requested_time":")" + time + "\"}}";
+    };
+    auto const accepted = node.ask("PATCH", node.sender + "/staged", relative("60:0"));
+    CHECK(accepted.status == 202);
+    CHECK(parseJson(accepted.body).find("activation")->find("requested_time")->s == "60:0");
+    CHECK(node.ask("PATCH", node.sender + "/staged", kOff).status == 423);
+    CHECK(node.nmos.route(1).senderEnable);
+    CHECK(node.ask("PATCH", node.sender + "/staged", R"({"activation":{"mode":null}})").status == 200);
+    CHECK(node.ask("PATCH", node.sender + "/staged", relative("0:100000000")).status == 202);
+    CHECK(node.nmos.route(1).senderEnable);
+    CHECK(waitFor([&] { return !node.nmos.route(1).senderEnable; }));
+    // Further away than the clock counts: it waits.
+    auto const far = node.ask("PATCH", node.sender + "/staged",
+        R"({"master_enable":true,"activation":{"mode":"activate_scheduled_relative","requested_time":"9999999999:999999999"}})");
+    CHECK(far.status == 202);
+    CHECK(parseJson(far.body).find("activation")->find("activation_time")->s.front() != '-');
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    CHECK_FALSE(node.nmos.route(1).senderEnable);
+    // An import that does not name the sender leaves its scheduled activation.
+    std::string error;
+    REQUIRE(node.nmos.importRoutes(parseJson(R"([{"channel":1,"master_enable":false}])"), error));
+    CHECK(node.ask("PATCH", node.sender + "/staged", kOff).status == 423);
+    CHECK(node.ask("PATCH", node.sender + "/staged", R"({"activation":{"mode":null}})").status == 200);
+    // So does the receiver, stopped and started before the time.
+    CHECK(node.ask("PATCH", node.sender + "/staged", kOn).status == 200);
+    CHECK(node.ask("PATCH", node.sender + "/staged", relative("0:200000000")).status == 202);
+    CHECK(node.ask("PATCH", node.receiver + "/staged", kOff).status == 200);
+    CHECK(node.ask("PATCH", node.receiver + "/staged", kOn).status == 200);
+    CHECK(waitFor([&] { return !node.nmos.route(1).senderEnable; }));
+    CHECK(node.get(node.sender + "/active").find("activation")->find("mode")->s == "activate_scheduled_relative");
+    CHECK(node.get(node.sender + "/staged").find("activation")->find("mode")->isNull());
+}
+
+TEST_CASE("nmos: a bulk request answers for each resource")
+{
+    TestNode node;
+    auto const id = node.sender.substr(node.sender.rfind('/') + 1);
+    std::string const other = "22222222-2222-4222-8222-222222222222";
+    auto const res = node.ask("POST", "/x-nmos/connection/v1.2/bulk/senders", "[{\"id\":\"" + id + "\",\"params\":" + kOff + "},{\"id\":\"" + other + "\",\"params\":{}}]");
+    CHECK(res.status == 200);
+    auto const list = parseJson(res.body);
+    REQUIRE(list.a.size() == 2);
+    CHECK(list.a[0].find("code")->n == 200);
+    CHECK(list.a[1].find("code")->n == 404);
+    CHECK_FALSE(node.nmos.route(1).senderEnable);
+    CHECK(node.ask("POST", "/x-nmos/connection/v1.2/bulk/senders", "{}").status == 400);
+}
+
+TEST_CASE("nmos: the registry has what the Node API shows, and gets only what changed")
+{
+    std::mutex mu;
+    std::map<std::string, std::string> held; // id: resource
+    std::vector<std::string> posts;
+    int deleted = 0;
+    // The node of an earlier run is still there, and the Query API shows a node only later.
+    std::chrono::steady_clock::time_point shownAt{};
+    HttpServer registry([&](HttpRequest const& req, HttpResponse& res) {
+        std::lock_guard lock(mu);
+        auto const id = req.path.substr(req.path.rfind('/') + 1);
+        if (req.method == "POST" && id == "resource")
+        {
+            auto const doc = parseJson(req.body);
+            auto const* data = doc.find("data");
+            posts.push_back(doc.find("type")->s);
+            // As a registry does: a resource needs its parent.
+            auto const* parent = data->find(posts.back() == "device" ? "node_id" : "device_id");
+            res.status = parent != nullptr && held.count(parent->s) == 0 ? 400 : held.count(data->find("id")->s) != 0 ? 200 : 201;
+            if (res.status != 400) held[data->find("id")->s] = data->dump();
+            if (posts.back() == "node") shownAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+            return;
+        }
+        if (req.path.find("/query/") != std::string::npos && std::chrono::steady_clock::now() < shownAt)
+        {
+            res.status = 404;
+            return;
+        }
+        if (req.method == "DELETE" && req.path.find("/nodes/") != std::string::npos) ++deleted;
+        res.status = held.count(id) == 0 ? 404 : req.method == "DELETE" ? 204 : 200;
+        if (req.method == "DELETE") held.erase(id);
+    });
+    std::string error;
+    REQUIRE(registry.start(0, error));
+    auto const port = std::to_string(registry.port());
+    TestNode node({{"NMOS_REGISTRY_ADDRESS", "127.0.0.1"}, {"NMOS_REGISTRY_PORT", port}, {"NMOS_QUERY_PORT", port}});
+    auto const same = [&] {
+        std::lock_guard lock(mu);
+        std::size_t count = 2;
+        auto const has = [&](std::string const& id) { return held.count(id) != 0 ? held.at(id) : std::string(); };
+        if (has(node.nmos.nodeId()) != node.ask("GET", "/x-nmos/node/v1.3/self").body) return false;
+        for (std::string const kind : {"devices", "sources", "flows", "senders", "receivers"})
+        {
+            auto const resource = node.get("/x-nmos/node/v1.3/" + kind).a[0];
+            if (has(resource.find("id")->s) != resource.dump()) return false;
+            if (kind != "devices") ++count;
+        }
+        return held.size() == count;
+    };
+    auto const clear = [&](bool all) {
+        std::lock_guard lock(mu);
+        posts.clear();
+        if (all) held.clear();
+    };
+    held[node.nmos.nodeId()] = "earlier run";
+    node.nmos.start();
+    CHECK(waitFor([&] { return node.nmos.registered(); }, 8000));
+    CHECK(same());
+    CHECK(deleted == 1);
+    CHECK(posts.size() == 7); // the node twice, everything else once
+    clear(false);
+    node.ask("PATCH", node.sender + "/staged", kOff);
+    CHECK(waitFor(same));
+    CHECK(posts == std::vector<std::string>{"sender"});
+    // Another format has another flow id: the old flow leaves the registry.
+    OutputFormat other;
+    other.flowId = "22222222-2222-4222-8222-222222222222";
+    node.nmos.setOutput(1, other);
+    CHECK(waitFor(same));
+    // The registry starts again empty, and a resource changes before the next heartbeat.
+    clear(true);
+    node.ask("PATCH", node.sender + "/staged", kOn);
+    CHECK(waitFor(same));
+    node.nmos.stop();
+    CHECK(held.count(node.nmos.nodeId()) == 0);
 }

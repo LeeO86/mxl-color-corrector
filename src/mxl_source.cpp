@@ -1,6 +1,7 @@
 #include "mxl_source.hpp"
 
 #include "util/json.hpp"
+#include "util/uuid.hpp"
 
 #include <mxl/time.h>
 
@@ -28,7 +29,7 @@ std::string domainIdOf(std::filesystem::path const& dir)
     {
         auto doc = parseJson(text);
         auto const* id = doc.find("id");
-        return id ? id->text() : std::string();
+        return id ? canonicalUuid(id->text()) : std::string();
     }
     catch (JsonError const&)
     {
@@ -137,12 +138,13 @@ bool flowLive(std::string const& domainDir, std::string const& flowId)
 std::string findDomain(std::string const& root, std::string const& domainId, std::string const& flowId, std::string const& current)
 {
     if (domainId.empty()) return {};
+    auto const wanted = canonicalUuid(domainId);
     std::vector<std::string> found;
-    if (domainIdOf(root) == domainId) found.push_back(root);
+    if (domainIdOf(root) == wanted) found.push_back(root);
     std::error_code ec;
     for (auto const& entry : std::filesystem::directory_iterator(root, ec))
     {
-        if (entry.is_directory(ec) && domainIdOf(entry.path()) == domainId) found.push_back(entry.path().string());
+        if (entry.is_directory(ec) && domainIdOf(entry.path()) == wanted) found.push_back(entry.path().string());
     }
     if (found.size() < 2) return found.empty() ? std::string() : found.front();
     auto const rank = [&](std::string const& dir) { return (flowLive(dir, flowId) ? 4 : flowFiles(dir, flowId).present() ? 2 : 0) + (dir == current ? 1 : 0); };
@@ -151,7 +153,7 @@ std::string findDomain(std::string const& root, std::string const& domainId, std
 
 bool removableDomain(std::string const& dir, std::string const& domainId)
 {
-    if (domainIdOf(dir) != domainId) return false;
+    if (domainIdOf(dir) != canonicalUuid(domainId)) return false;
     std::error_code ec;
     for (auto const& entry : std::filesystem::directory_iterator(dir, ec))
     {
